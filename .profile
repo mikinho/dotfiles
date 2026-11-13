@@ -19,6 +19,7 @@ function __add_to_path
 # Homebrew (Apple Silicon and Intel)
 __add_to_path "/opt/homebrew/bin" "/opt/homebrew/sbin"
 __add_to_path "$HOME/bin" "/usr/local/bin" "/usr/local/sbin"
+__add_to_path "$HOME/.local/bin"
 __add_to_path "$HOME/.luarocks/bin"
 
 # Add JAVA_HOME

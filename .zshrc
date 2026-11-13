@@ -25,6 +25,16 @@ unset HOST_CONFIG
 # Enable zsh completion.
 autoload -Uz compinit && compinit
 
+# Enable fzf history searching when installed.
+if command -v fzf >/dev/null 2>&1; then
+    source <(fzf --zsh)
+fi
+
+# Track directory usage with zoxide when installed.
+if command -v zoxide >/dev/null 2>&1; then
+    eval "$(zoxide init zsh)"
+fi
+
 # Use Starship when installed and retain zsh's default prompt otherwise.
 if command -v starship >/dev/null 2>&1; then
     eval "$(starship init zsh)"
