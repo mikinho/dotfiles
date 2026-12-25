@@ -11,7 +11,15 @@ FAKE_BIN=$TEST_ROOT/bin
 PRIVATE_EMAIL=private@example.invalid
 PRESERVED_EMAIL=preserved@example.invalid
 
+agent_home=
 cleanup() {
+    if [ -n "$agent_home" ]; then
+        if [ -f "$agent_home/agents" ]; then
+            sed -n 's/^SSH_AGENT_PID=\([0-9][0-9]*\);.*/\1/p' "$agent_home/agents" |
+                while read -r pid; do kill "$pid" 2>/dev/null || :; done
+        fi
+        rm -rf -- "$agent_home"
+    fi
     if [ -n "${TEST_ROOT:-}" ] && [ -d "$TEST_ROOT" ]; then
         rm -rf -- "$TEST_ROOT"
     fi
@@ -129,6 +137,44 @@ HOME="$TEST_HOME" \
         (( local_bin_count == 1 )) || exit 1
     ' >/dev/null 2>&1 \
     || fail "interactive login zsh did not load platform and interactive config"
+
+# Exercise macOS fallback without using the desktop agent or loading any keys.
+if [ "$(uname -s)" = Darwin ]; then
+    agent_home=$(mktemp -d /tmp/dot-agent.XXXXXXXX)
+    mkdir -m 700 "$agent_home/.ssh"
+    # Expand fixture variables in the child shell.
+    # shellcheck disable=SC2016
+    sed -e 's|/bin/launchctl|/usr/bin/false|' \
+        -e 's|/usr/bin/ssh-agent |"$HOME/start-agent" |' \
+        "$REPOSITORY_ROOT/.profile" > "$agent_home/.profile"
+    cat > "$agent_home/start-agent" <<'EOF'
+#!/bin/sh
+/usr/bin/ssh-agent "$@" >> "$HOME/agents"
+EOF
+    chmod 700 "$agent_home/start-agent"
+    agent_socket="$agent_home/.ssh/local-agent.sock"
+    run_shell() {
+        # shellcheck disable=SC2016
+        HOME="$agent_home" SSH_CONNECTION=fixture SSH_AUTH_SOCK="$1" \
+            "$2" -c '. "$HOME/.profile"; printf "%s" "$SSH_AUTH_SOCK"' 2>&1
+    }
+    : > "$agent_socket"
+    [ -z "$(run_shell '' /bin/bash)" ] && [ -f "$agent_socket" ] \
+        || fail "agent startup replaced an existing file"
+    unlink "$agent_socket"
+    run_shell '' /bin/zsh > "$agent_home/first" &
+    first_pid=$!
+    [ "$(run_shell '' /bin/bash)" = "$agent_socket" ] || fail "bash agent startup"
+    wait "$first_pid"
+    [ "$(cat "$agent_home/first")" = "$agent_socket" ] || fail "zsh agent startup"
+    [ "$(run_shell "$agent_home/missing" /bin/zsh)" = "$agent_socket" ] \
+        || fail "stale agent environment"
+    [ "$(grep -c '^SSH_AGENT_PID=' "$agent_home/agents")" -eq 1 ] \
+        || fail "expected one shared agent"
+    ln -s "$agent_socket" "$agent_home/inherited"
+    [ "$(run_shell "$agent_home/inherited" /bin/bash)" = "$agent_home/inherited" ] \
+        || fail "working inherited agent was overridden"
+fi
 
 forwarded_socket="$TEST_ROOT/forwarded agent.sock"
 : > "$forwarded_socket"

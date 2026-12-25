@@ -38,6 +38,16 @@ install software or migrate configuration automatically. See the focused
 | `.vimrc` | Vim defaults (4-space tabs, syntax, line numbers, key mappings) |
 | `.editorconfig` | Editor-agnostic formatting rules |
 
+## SSH on macOS
+
+Interactive shells and remote SSH commands keep a working inherited agent,
+then try the macOS launch agent. If neither is available, shells share a
+local agent at `~/.ssh/local-agent.sock` in the user's existing SSH directory.
+Keys added to this fallback agent expire after eight hours by default.
+Startup never loads keys or prompts for passwords. Configure `UseKeychain`
+and `AddKeysToAgent` per host in your private SSH config. A locked login
+Keychain may still require an interactive unlock.
+
 ## Project Scaffolding
 
 Starter configs for new projects. Copy what you need:
