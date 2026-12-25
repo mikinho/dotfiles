@@ -4,11 +4,6 @@
 	useConfigOnly = true
 [init]
     defaultBranch = main
-[color]
-    status = auto
-    diff = auto
-    interactive = auto
-    ui = auto
 [color "branch"]
     current = yellow reverse
     local = yellow
@@ -30,11 +25,8 @@
     excludesfile = ~/.gitignore
 [rerere]
     enabled = true
-[repack]
-    usedeltabaseoffset = true
 [branch]
     autosetupmerge = true
-    autosetuprebase = always
     sort = -committerdate
 [tag]
     sort = version:refname
@@ -50,7 +42,6 @@
 [merge]
     conflictstyle = zdiff3
 [pager]
-    color = true
     status = false
 [push]
     default = nothing
