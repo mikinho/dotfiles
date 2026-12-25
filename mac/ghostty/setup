@@ -198,7 +198,6 @@ restore_config() {
     backup_name=$2
     rm -f -- "$config_path"
     if [ -f "$SCRATCH_DIRECTORY/$backup_name.present" ]; then
-        install -d -m 0700 "$(dirname -- "$config_path")"
         cp -p "$SCRATCH_DIRECTORY/$backup_name" "$config_path"
     fi
 }
@@ -213,17 +212,11 @@ rollback_configs() {
 }
 
 cleanup() {
-    cleanup_failed=$ROLLBACK_REQUIRED
     if [ "$ROLLBACK_REQUIRED" = yes ]; then
         rollback_configs
     fi
     if [ -n "$TEMPORARY_CONFIG" ] && [ -e "$TEMPORARY_CONFIG" ]; then
         rm -f -- "$TEMPORARY_CONFIG"
-    fi
-    if [ "$cleanup_failed" = yes ] \
-        && [ -n "$PERSISTENT_BACKUP" ] \
-        && [ -d "$PERSISTENT_BACKUP" ]; then
-        rm -rf -- "$PERSISTENT_BACKUP"
     fi
     if [ -n "$SCRATCH_DIRECTORY" ] && [ -d "$SCRATCH_DIRECTORY" ]; then
         rm -rf -- "$SCRATCH_DIRECTORY"
@@ -291,21 +284,19 @@ apply_config() {
     backup_config "$XDG_LEGACY_CONFIG" xdg-legacy
     backup_config "$MACOS_CONFIG" macos-current
     backup_config "$MACOS_LEGACY_CONFIG" macos-legacy
-    ROLLBACK_REQUIRED=yes
 
     install -d -m 0700 "$CONFIG_DIRECTORY"
-    rm -f -- \
-        "$CONFIG_TARGET" \
-        "$XDG_LEGACY_CONFIG" \
-        "$MACOS_CONFIG" \
-        "$MACOS_LEGACY_CONFIG"
     TEMPORARY_CONFIG=$(mktemp "$CONFIG_DIRECTORY/.config.ghostty.XXXXXX")
     install -m 0600 "$CONFIG_SOURCE" "$TEMPORARY_CONFIG"
+    validate_with_ghostty "$TEMPORARY_CONFIG"
+    # Leave a recovery copy even if the process stops during replacement.
+    persist_existing_configs
+    ROLLBACK_REQUIRED=yes
     mv -f -- "$TEMPORARY_CONFIG" "$CONFIG_TARGET"
     TEMPORARY_CONFIG=
+    rm -f -- "$XDG_LEGACY_CONFIG" "$MACOS_CONFIG" "$MACOS_LEGACY_CONFIG"
 
     validate_installed_config
-    persist_existing_configs
     ROLLBACK_REQUIRED=no
 
     printf 'Installed Ghostty config: %s\n' "$CONFIG_TARGET"

@@ -232,28 +232,29 @@ backup_existing_config() {
     fi
 }
 
+# install -d may reset permissions on an existing shared parent on macOS.
+ensure_config_directory() {
+    if [ ! -d "$CONFIG_DIRECTORY" ]; then
+        (umask 077 && mkdir -p "$CONFIG_DIRECTORY")
+    fi
+}
+
 restore_config() {
     rm -f -- "$CONFIG_TARGET"
     if [ -f "$SCRATCH_DIRECTORY/starship.toml.present" ]; then
-        install -d "$CONFIG_DIRECTORY"
+        ensure_config_directory
         cp -p "$SCRATCH_DIRECTORY/starship.toml" "$CONFIG_TARGET"
     fi
     ROLLBACK_REQUIRED=no
 }
 
 cleanup() {
-    cleanup_failed=$ROLLBACK_REQUIRED
     remove_validation_directory
     if [ "$ROLLBACK_REQUIRED" = yes ]; then
         restore_config
     fi
     if [ -n "$TEMPORARY_CONFIG" ] && [ -e "$TEMPORARY_CONFIG" ]; then
         rm -f -- "$TEMPORARY_CONFIG"
-    fi
-    if [ "$cleanup_failed" = yes ] \
-        && [ -n "$PERSISTENT_BACKUP" ] \
-        && [ -d "$PERSISTENT_BACKUP" ]; then
-        rm -rf -- "$PERSISTENT_BACKUP"
     fi
     if [ -n "$SCRATCH_DIRECTORY" ] && [ -d "$SCRATCH_DIRECTORY" ]; then
         rm -rf -- "$SCRATCH_DIRECTORY"
@@ -280,7 +281,9 @@ print_plan() {
         printf '+ preserve existing config under %s/setup.XXXXXX\n' \
             "$BACKUPS_ROOT"
     fi
-    printf '+ install -d %s\n' "$CONFIG_DIRECTORY"
+    if [ ! -d "$CONFIG_DIRECTORY" ]; then
+        printf '+ (umask 077 && mkdir -p %s)\n' "$CONFIG_DIRECTORY"
+    fi
     printf '+ install -m 0644 %s %s\n' "$CONFIG_SOURCE" "$CONFIG_TARGET"
     printf '+ STARSHIP_CONFIG=%s starship print-config\n' "$CONFIG_TARGET"
     printf 'Plan complete; no workstation changes were made.\n'
@@ -299,16 +302,18 @@ apply_config() {
     SCRATCH_DIRECTORY=$(mktemp -d \
         "${TMPDIR:-/tmp}/config-starship-setup.XXXXXX")
     backup_existing_config
-    ROLLBACK_REQUIRED=yes
 
-    install -d "$CONFIG_DIRECTORY"
+    ensure_config_directory
     TEMPORARY_CONFIG=$(mktemp "$CONFIG_DIRECTORY/.starship.toml.XXXXXX")
     install -m 0644 "$CONFIG_SOURCE" "$TEMPORARY_CONFIG"
+    validate_with_starship "$TEMPORARY_CONFIG"
+    # Leave a recovery copy even if the process stops during replacement.
+    persist_existing_config
+    ROLLBACK_REQUIRED=yes
     mv -f -- "$TEMPORARY_CONFIG" "$CONFIG_TARGET"
     TEMPORARY_CONFIG=
 
     validate_installed_config
-    persist_existing_config
     ROLLBACK_REQUIRED=no
 
     printf 'Installed Starship config: %s\n' "$CONFIG_TARGET"

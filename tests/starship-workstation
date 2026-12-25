@@ -193,6 +193,11 @@ run_with_fixture "$STARSHIP_INSTALL" >/dev/null
 run_with_fixture "$STARSHIP_INSTALL" --verify >/dev/null
 run_with_fixture "$STARSHIP_INSTALL" >/dev/null
 
+directory_mode() {
+    if stat -f '%Lp' "$1" >/dev/null 2>&1; then stat -f '%Lp' "$1"; else stat -c '%a' "$1"; fi
+}
+mkdir -p "$TEST_HOME/.config"
+chmod 0700 "$TEST_HOME/.config"
 run_with_fixture "$STARSHIP_SETUP" --plan >"$TEST_ROOT/setup.plan"
 grep -F "$TEST_HOME/.config/starship.toml" "$TEST_ROOT/setup.plan" >/dev/null \
     || fail "setup plan omitted the canonical config target"
@@ -220,6 +225,15 @@ run_with_fixture "$STARSHIP_SETUP" --plan --replace-existing \
 grep -F 'preserve existing config' "$TEST_ROOT/replace.plan" >/dev/null \
     || fail "replacement plan omitted persistent backup"
 
+# Observe the persistent backup before the first rename, even on rollback.
+cat >"$FAKE_BIN/mv" <<'EOF'
+#!/usr/bin/env sh
+set -eu
+grep -qx 'local workstation drift' "$HOME/.config/starship/backups"/setup.*/starship.toml
+grep -qx 'local workstation drift' "$HOME/.config/starship.toml"
+exec /bin/mv "$@"
+EOF
+chmod 0755 "$FAKE_BIN/mv"
 expect_failure \
     'Starship rejected the configuration' \
     run_with_fixture env FAKE_STARSHIP_REJECT_TARGET=yes \
@@ -227,6 +241,8 @@ expect_failure \
 [ "$(cat "$TEST_HOME/.config/starship.toml")" = 'local workstation drift' ] \
     || fail "failed replacement did not restore the existing config"
 
+[ "$(directory_mode "$TEST_HOME/.config")" = 700 ] || fail "rollback changed parent mode"
+rm -f "$FAKE_BIN/mv"
 run_with_fixture "$STARSHIP_SETUP" --replace-existing >/dev/null
 backup_file=$(find "$TEST_HOME/.config/starship/backups" \
     -type f -name starship.toml -print | head -n 1)
@@ -236,7 +252,9 @@ grep -F 'local workstation drift' "$backup_file" >/dev/null \
     || fail "persistent backup does not contain the prior config"
 run_with_fixture "$STARSHIP_SETUP" --verify >/dev/null
 
+[ "$(directory_mode "$TEST_HOME/.config")" = 700 ] || fail "apply changed parent mode"
 custom_config=$TEST_HOME/custom/starship.toml
+mkdir -m 0750 "$TEST_HOME/custom"
 run_with_fixture env STARSHIP_CONFIG="$custom_config" \
     "$STARSHIP_SETUP" --plan >"$TEST_ROOT/custom.plan"
 grep -F "$custom_config" "$TEST_ROOT/custom.plan" >/dev/null \
@@ -246,6 +264,7 @@ run_with_fixture env STARSHIP_CONFIG="$custom_config" \
 run_with_fixture env STARSHIP_CONFIG="$custom_config" \
     "$STARSHIP_SETUP" --verify >/dev/null
 
+[ "$(directory_mode "$TEST_HOME/custom")" = 750 ] || fail "changed custom parent mode"
 ln -s /etc/passwd "$TEST_HOME/unsafe-starship.toml"
 expect_failure \
     'configuration target must be a regular file' \
@@ -274,6 +293,7 @@ unsafe_root=$TEST_ROOT/unsafe-repository
 mkdir -p "$unsafe_root/mac/starship"
 cp "$STARSHIP_SETUP" "$unsafe_root/mac/starship/setup"
 chmod 0755 "$unsafe_root/mac/starship/setup"
+[ "$(directory_mode "$TEST_HOME/custom")" = 750 ] || fail "changed custom parent mode"
 ln -s /etc/passwd "$unsafe_root/mac/starship/starship.toml"
 expect_failure \
     'repository config must be a non-empty regular file' \

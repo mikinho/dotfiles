@@ -192,6 +192,15 @@ grep -F 'preserve existing configs' "$TEST_ROOT/replace.plan" >/dev/null \
     'macOS workstation drift' ] \
     || fail "replacement plan changed an alternate config"
 
+# Observe the persistent backup before the first rename, even on rollback.
+cat >"$FAKE_BIN/mv" <<'EOF'
+#!/usr/bin/env sh
+set -eu
+grep -qx 'local workstation drift' "$HOME/.config/ghostty/backups"/setup.*/canonical
+grep -qx 'local workstation drift' "$HOME/.config/ghostty/config.ghostty"
+exec /bin/mv "$@"
+EOF
+chmod 0755 "$FAKE_BIN/mv"
 expect_failure \
     'Ghostty rejected the configuration' \
     run_with_fixture env FAKE_GHOSTTY_REJECT_TARGET=yes \
@@ -203,6 +212,7 @@ expect_failure \
     'macOS workstation drift' ] \
     || fail "failed replacement did not restore an alternate config"
 
+rm -f "$FAKE_BIN/mv"
 run_with_fixture "$GHOSTTY_SETUP" --replace-existing >/dev/null
 backup_file=$(find "$TEST_HOME/.config/ghostty/backups" \
     -type f -name canonical -print | head -n 1)
