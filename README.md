@@ -7,6 +7,10 @@ Supports both **bash** and **zsh** with a shared config architecture that source
 
 ## Setup
 
+Use this personal configuration only in your regular login. It supplies a
+personal Git identity and signing defaults. Keep separate company accounts
+on their own Git, SSH and shell settings.
+
 ```bash
 git clone https://github.com/mikinho/dotfiles.git && cd dotfiles
 ./setupenv --plan
@@ -21,8 +25,8 @@ review, use `--replace-existing`. Originals move to a private
 file, remove its managed link and move that original back. If a step fails,
 inspect the error and backup before rerunning. Completed links are reusable.
 
-Setup only copies missing SSH hooks and public keys. It leaves custom files
-alone and never pairs an existing private key with a new public key.
+Setup copies the tracked SSH public key only when neither key file exists.
+It leaves existing SSH login hooks alone.
 Preview and installation both check the proposed Git configuration and
 local identity profiles before creating links. When the public key matches
 the tracked key, setup also checks the allowed signers destination before
@@ -39,7 +43,7 @@ install software or migrate configuration automatically. See the focused
 
 | Path | Purpose |
 |------|---------|
-| `setupenv` | Symlinks dotfiles to `$HOME`, copies SSH config, runs platform setup |
+| `setupenv` | Symlinks dotfiles to `$HOME`, installs a missing public key, runs platform setup |
 | `mac/` | macOS-specific aliases and setup (Sublime Text CLI, DNS flush, etc.) |
 | `mac/ghostty/` | Ghostty, Nerd Font, and conflict-safe config setup for macOS |
 | `mac/starship/` | Starship, minimal prompt overrides, and conflict-safe setup for macOS |
@@ -56,7 +60,9 @@ install software or migrate configuration automatically. See the focused
 ## SSH on macOS
 
 Interactive shells and remote SSH commands keep a working inherited agent,
-then try the macOS launch agent. If neither is available, shells share a
+then try the macOS login agent directly. SSH sessions can find its listener
+through the current user's GUI service without a login hook or a shared
+forwarding link. If neither agent is available, shells share a
 local agent at `~/.ssh/local-agent.sock` in the user's existing SSH directory.
 Keys added to this fallback agent expire after eight hours by default.
 Startup never loads keys or prompts for passwords. Configure `UseKeychain`

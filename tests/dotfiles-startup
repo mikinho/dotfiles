@@ -66,6 +66,9 @@ printf '%s %s\n' "$PRESERVED_EMAIL" "$public_key" \
     HOME="$TEST_HOME" PATH="$FAKE_BIN:$PATH" ./setupenv -f >/dev/null
 )
 
+[ ! -e "$TEST_HOME/.ssh/rc" ] && [ ! -L "$TEST_HOME/.ssh/rc" ] \
+    || fail "setup installed an SSH login hook"
+
 for linked_file in \
     .bash_aliases \
     .profile \
@@ -160,9 +163,15 @@ if [ "$(uname -s)" = Darwin ]; then
     mkdir -m 700 "$agent_home/.ssh"
     # Expand fixture variables in the child shell.
     # shellcheck disable=SC2016
-    sed -e 's|/bin/launchctl|/usr/bin/false|' \
+    sed -e 's|/bin/launchctl|"$HOME/launchctl"|g' \
         -e 's|/usr/bin/ssh-agent |"$HOME/start-agent" |' \
         "$REPOSITORY_ROOT/.profile" > "$agent_home/.profile"
+    cat > "$agent_home/launchctl" <<'EOF'
+#!/bin/sh
+[ "$1" = print ] && [ -S "$HOME/session/Listeners" ] || exit 1
+printf '    path = %s/session/Listeners\n' "$HOME"
+EOF
+    chmod 700 "$agent_home/launchctl"
     cat > "$agent_home/start-agent" <<'EOF'
 #!/bin/sh
 /usr/bin/ssh-agent "$@" >> "$HOME/agents"
@@ -187,18 +196,14 @@ EOF
         || fail "stale agent environment"
     [ "$(grep -c '^SSH_AGENT_PID=' "$agent_home/agents")" -eq 1 ] \
         || fail "expected one shared agent"
+    # Headless sessions may only see the login agent through its GUI service.
+    mkdir "$agent_home/session"
+    ln -s "$agent_socket" "$agent_home/session/Listeners"
+    [ "$(run_shell '' /bin/zsh)" = "$agent_home/session/Listeners" ] \
+        || fail "login agent was missed when launchctl getenv was empty"
     ln -s "$agent_socket" "$agent_home/inherited"
     [ "$(run_shell "$agent_home/inherited" /bin/bash)" = "$agent_home/inherited" ] \
         || fail "working inherited agent was overridden"
 fi
-
-forwarded_socket="$TEST_ROOT/forwarded agent.sock"
-: > "$forwarded_socket"
-HOME="$TEST_HOME" SSH_AUTH_SOCK="$forwarded_socket" \
-    "$REPOSITORY_ROOT/.ssh/rc"
-[ -L "$TEST_HOME/.ssh/ssh_auth_sock" ] \
-    || fail "SSH rc did not create the stable agent-socket link"
-[ "$(readlink "$TEST_HOME/.ssh/ssh_auth_sock")" = "$forwarded_socket" ] \
-    || fail "SSH rc did not preserve an agent-socket path containing spaces"
 
 printf 'Validated dotfile bootstrap and local/SSH zsh startup boundaries.\n'

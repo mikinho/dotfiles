@@ -46,26 +46,25 @@ if [[ $EUID -ne 0 ]]; then
     reject_before_install
     rm -f "$HOME/.ssh/allowed_signers"
 
-    # A custom key skips signer merging, but a missing rc still needs a copy.
+    # A missing public key requires a writable directory before linking.
     (
         custom_home="$(cd "$tmp" && pwd -P)/custom"
         mkdir -p "$custom_home/.ssh"
-        printf 'custom\n' >"$custom_home/.ssh/id_ed25519.pub"
         trap 'chmod 700 "$custom_home/.ssh"' EXIT
         chmod 500 "$custom_home/.ssh"
         for mode in --plan -f; do
             reject env HOME="$custom_home" "$repo/setupenv" "$mode"
             grep -Fq "cannot write to $custom_home/.ssh" "$tmp/log"
-            [[ ! -e "$custom_home/.bash_aliases" && ! -e "$custom_home/.ssh/rc" ]]
-            grep -qx custom "$custom_home/.ssh/id_ed25519.pub"
+            [[ ! -e "$custom_home/.bash_aliases" && ! -e "$custom_home/.ssh/id_ed25519.pub" ]]
         done
 
-        # No directory write permission is needed when both files exist.
+        # A custom public key skips both copy and signer updates.
         chmod 700 "$custom_home/.ssh"
-        touch "$custom_home/.ssh/rc"
+        printf 'custom\n' >"$custom_home/.ssh/id_ed25519.pub"
         chmod 500 "$custom_home/.ssh"
         HOME="$custom_home" "$repo/setupenv" --plan >/dev/null
         HOME="$custom_home" "$repo/setupenv" -f >/dev/null
+        grep -qx custom "$custom_home/.ssh/id_ed25519.pub"
         [[ -L "$custom_home/.bash_aliases" && ! -e "$custom_home/.ssh/allowed_signers" ]]
     )
 fi
@@ -96,7 +95,7 @@ for link in "$HOME"/.*; do
     [[ "$source_file" == "$repo"/.* ]] || continue
     cp "$source_file" "$tmp/source/"
 done
-cp "$repo"/.ssh/{rc,id_ed25519.pub} "$tmp/source/.ssh/"
+cp "$repo/.ssh/id_ed25519.pub" "$tmp/source/.ssh/"
 cp "$repo/mac/.mac" "$tmp/source/mac/"
 touch "$tmp/source/.ssh/ignored"
 printf '#!/bin/sh\necho platform-failed >&2\nexit 17\n' > "$tmp/source/mac/setupenv"

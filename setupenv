@@ -8,7 +8,7 @@ plan=no
 confirm=yes
 replace=no
 links=()
-copies=()
+copy_public_key=no
 conflicts=0
 scratch=
 public_key=
@@ -93,10 +93,9 @@ plan_links() {
     done
 }
 
-# Use the same eligibility check again at apply time if the home has changed.
-can_copy_ssh() {
-    [[ ! -e "$ssh_dir/$1" && ! -L "$ssh_dir/$1" ]] || return 1
-    [[ "$1" != id_ed25519.pub || ( ! -e "$ssh_dir/id_ed25519" && ! -L "$ssh_dir/id_ed25519" ) ]]
+can_copy_public_key() {
+    [[ ! -e "$ssh_dir/id_ed25519.pub" && ! -L "$ssh_dir/id_ed25519.pub" &&
+       ! -e "$ssh_dir/id_ed25519" && ! -L "$ssh_dir/id_ed25519" ]]
 }
 
 managed_key_matches() {
@@ -121,25 +120,19 @@ check_signers() {
 }
 
 plan_ssh() {
-    local file
+    local source_key="$root/.ssh/id_ed25519.pub"
     [[ ! -L "$ssh_dir" && ( ! -e "$ssh_dir" || -d "$ssh_dir" ) ]] || fail "expected a real directory: $ssh_dir"
-    for file in rc id_ed25519.pub; do
-        [[ -f "$root/.ssh/$file" && ! -L "$root/.ssh/$file" ]] || fail "invalid SSH source: $file"
-        if can_copy_ssh "$file"; then
-            check_ssh_writable
-            printf 'Copy %s\n' "$ssh_dir/$file"
-            copies+=("$file")
-        else
-            printf 'Keep local SSH configuration for %s\n' "$file"
-        fi
-    done
+    [[ -f "$source_key" && ! -L "$source_key" ]] || fail "invalid SSH source: $source_key"
 
-    # Preserve custom signing setups, including a private key without a public file.
-    if ! can_copy_ssh id_ed25519.pub && ! managed_key_matches; then
+    if can_copy_public_key; then
+        copy_public_key=yes
+        printf 'Copy %s/id_ed25519.pub\n' "$ssh_dir"
+    elif ! managed_key_matches; then
+        printf 'Keep local SSH key configuration.\n'
         return 0
     fi
     check_signers
-    public_key=$(cat "$root/.ssh/id_ed25519.pub")
+    public_key=$(cat "$source_key")
     [[ -n "$public_key" ]] || fail 'empty public key'
     printf 'Merge local Git identities into %s\n' "$signers"
 }
@@ -214,17 +207,15 @@ merge_signers() {
 }
 
 apply_ssh() {
-    local file
+    [[ -n "$public_key" ]] || return 0
     [[ ! -L "$ssh_dir" ]] || fail "unexpected link: $ssh_dir"
     mkdir -p "$ssh_dir"
-    for file in ${copies[@]+"${copies[@]}"}; do
-        can_copy_ssh "$file" || fail "SSH configuration changed: $file"
-        cp -n "$root/.ssh/$file" "$ssh_dir/$file"
-    done
-    if [[ -n "$public_key" ]]; then
-        managed_key_matches || fail 'public key changed during setup'
-        merge_signers
+    if [[ "$copy_public_key" == yes ]]; then
+        can_copy_public_key || fail 'SSH key configuration changed during setup'
+        cp -n "$root/.ssh/id_ed25519.pub" "$ssh_dir/id_ed25519.pub"
     fi
+    managed_key_matches || fail 'public key changed during setup'
+    merge_signers
 }
 
 parse_arguments "$@"
