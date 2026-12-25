@@ -45,6 +45,29 @@ if [[ $EUID -ne 0 ]]; then
     chmod 400 "$HOME/.ssh/allowed_signers"
     reject_before_install
     rm -f "$HOME/.ssh/allowed_signers"
+
+    # A custom key skips signer merging, but a missing rc still needs a copy.
+    (
+        custom_home="$(cd "$tmp" && pwd -P)/custom"
+        mkdir -p "$custom_home/.ssh"
+        printf 'custom\n' >"$custom_home/.ssh/id_ed25519.pub"
+        trap 'chmod 700 "$custom_home/.ssh"' EXIT
+        chmod 500 "$custom_home/.ssh"
+        for mode in --plan -f; do
+            reject env HOME="$custom_home" "$repo/setupenv" "$mode"
+            grep -Fq "cannot write to $custom_home/.ssh" "$tmp/log"
+            [[ ! -e "$custom_home/.bash_aliases" && ! -e "$custom_home/.ssh/rc" ]]
+            grep -qx custom "$custom_home/.ssh/id_ed25519.pub"
+        done
+
+        # No directory write permission is needed when both files exist.
+        chmod 700 "$custom_home/.ssh"
+        touch "$custom_home/.ssh/rc"
+        chmod 500 "$custom_home/.ssh"
+        HOME="$custom_home" "$repo/setupenv" --plan >/dev/null
+        HOME="$custom_home" "$repo/setupenv" -f >/dev/null
+        [[ -L "$custom_home/.bash_aliases" && ! -e "$custom_home/.ssh/allowed_signers" ]]
+    )
 fi
 
 mkdir "$HOME/.vimrc"

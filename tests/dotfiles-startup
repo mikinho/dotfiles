@@ -48,6 +48,15 @@ git config --file "$TEST_HOME/.gitconfig.local" \
     'includeIf.gitdir:~/dev/Client One/.path' '~/.gitconfig private'
 git config --file "$TEST_HOME/.gitconfig private" user.email "$PRIVATE_EMAIL"
 
+# A relative conditional path belongs to the file that declares it, even
+# when a file with the same name exists in the home directory.
+profiles="$TEST_HOME/Git profiles"
+mkdir -p "$profiles"
+git config --file "$TEST_HOME/.gitconfig.local" include.path 'Git profiles/shared'
+git config --file "$profiles/shared" 'includeIf.gitdir:~/team/.path' 'team identity'
+git config --file "$profiles/team identity" user.email team@example.invalid
+git config --file "$TEST_HOME/team identity" user.email unrelated@example.invalid
+
 public_key=$(cat "$REPOSITORY_ROOT/.ssh/id_ed25519.pub")
 printf '%s %s\n' "$PRESERVED_EMAIL" "$public_key" \
     > "$TEST_HOME/.ssh/allowed_signers"
@@ -69,7 +78,13 @@ do
         || fail "setup did not link $linked_file"
 done
 
-for expected_email in "$PRIVATE_EMAIL" "$PRESERVED_EMAIL"; do
+HOME="$TEST_HOME" git init -q "$TEST_HOME/team/project"
+team_email=$(HOME="$TEST_HOME" git -C "$TEST_HOME/team/project" config --get user.email)
+[ "$team_email" = team@example.invalid ] || fail "Git did not load the nested profile"
+if grep -q '^unrelated@example[.]invalid ' "$TEST_HOME/.ssh/allowed_signers"; then
+    fail "setup resolved a nested profile relative to HOME"
+fi
+for expected_email in "$PRIVATE_EMAIL" "$PRESERVED_EMAIL" "$team_email"; do
     awk -v principal="$expected_email" \
         '$1 == principal { found = 1 } END { exit !found }' \
         "$TEST_HOME/.ssh/allowed_signers" \

@@ -39,13 +39,13 @@ read_config() {
     git config "$@" || [[ $? == 1 ]]
 }
 
-# Read the proposed config before linking it. Git separates key and value
-# with LF and terminates records with NUL, including paths with spaces.
+# Git emits origin NUL key LF value NUL. Keep the origin so nested profiles
+# resolve relative paths against the declaring file, just as Git does.
 collect_emails() {
-    local record value
-    read_config --file "$root/.gitconfig" --includes --null \
+    local origin record value
+    read_config --file "$root/.gitconfig" --includes --show-origin --null \
         --get-regexp '^(user\.email|includeif\..*\.path)$' |
-    while IFS= read -r -d '' record; do
+    while IFS= read -r -d '' origin && IFS= read -r -d '' record; do
         value=${record#*$'\n'}
         if [[ "${record%%$'\n'*}" == user.email ]]; then
             printf '%s\n' "$value"
@@ -54,7 +54,10 @@ collect_emails() {
         case "$value" in
             \~/*) value="$home/${value#\~/}" ;;
             /*) ;;
-            *) value="$home/$value" ;;
+            *)
+                origin=${origin#file:}
+                value="${origin%/*}/$value"
+                ;;
         esac
         if [[ -f "$value" && ! -L "$value" ]]; then
             read_config --includes --file "$value" --get-all user.email || return 1
@@ -101,15 +104,19 @@ managed_key_matches() {
     [[ -f "$key" && ! -L "$key" ]] && cmp -s "$key" "$root/.ssh/id_ed25519.pub"
 }
 
+check_ssh_writable() {
+    if [[ -d "$ssh_dir" && ( ! -w "$ssh_dir" || ! -x "$ssh_dir" ) ]]; then
+        fail "cannot write to $ssh_dir"
+    fi
+}
+
 check_signers() {
+    check_ssh_writable
     if [[ -L "$signers" || ( -e "$signers" && ! -f "$signers" ) ]]; then
         fail "invalid target: $signers"
     fi
     if [[ -f "$signers" && ( ! -r "$signers" || ! -w "$signers" ) ]]; then
         fail "cannot update $signers"
-    fi
-    if [[ -d "$ssh_dir" && ( ! -w "$ssh_dir" || ! -x "$ssh_dir" ) ]]; then
-        fail "cannot write to $ssh_dir"
     fi
 }
 
@@ -119,6 +126,7 @@ plan_ssh() {
     for file in rc id_ed25519.pub; do
         [[ -f "$root/.ssh/$file" && ! -L "$root/.ssh/$file" ]] || fail "invalid SSH source: $file"
         if can_copy_ssh "$file"; then
+            check_ssh_writable
             printf 'Copy %s\n' "$ssh_dir/$file"
             copies+=("$file")
         else
