@@ -10,18 +10,21 @@
     remote = green
 [alias]
     alias = !git config --list | grep 'alias\\.' | sed 's/alias\\.\\([^=]*\\)=\\(.*\\)/\\1\\t=> \\2/' | sort
+    aliases = config --get-regexp ^alias
     lg = log --graph --pretty=format:'%Cred%h%Creset -%C(yellow)%d%Creset %s %Cgreen(%cr)%Creset %C(cyan)[%an]%Creset {%G?}' --abbrev-commit --date=relative
     staged = diff --cached
     unstage = reset HEAD --
     undo = reset --soft HEAD~1
-    amend = !git log -n 1 --pretty=tformat:%s%n%n%b | git commit -F - --amend
+    uncommit = reset --soft HEAD~1
+    amend = commit --amend --no-edit
     last = log -1 HEAD
     email = config user.email
     sign = rebase --exec 'git commit --amend --no-edit -n -S'
+[help]
+    autocorrect = prompt
 [format]
     numbered = auto
 [core]
-    whitespace = trailing-space
     excludesfile = ~/.gitignore
 [rerere]
     enabled = true
