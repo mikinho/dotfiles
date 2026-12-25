@@ -41,3 +41,8 @@ Icon?
 # Build artifacts
 build/
 *.xcodeproj/xcuserdata/
+
+# Keep local environment files out of source control.
+.env
+.env.*
+!.env.example

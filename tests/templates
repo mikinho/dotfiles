@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# Verify portable starter assets without fetching packages or publishing.
+set -eu
+repo=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/dotfiles-templates.XXXXXXXX")
+trap 'rm -rf -- "${tmp:?}"' EXIT
+export HOME="$tmp" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+export npm_config_cache="$tmp/cache" npm_config_userconfig=/dev/null
+cd "$repo"
+for app in web node; do
+    test "$(cat "$app/.nvmrc")" = 26
+    node --check "$app/eslint.config.js"
+    node -e 'for (const path of process.argv.slice(1)) JSON.parse(require("node:fs").readFileSync(path, "utf8"));' "$app"/.*json
+    mkdir "$tmp/$app"
+    cp "$repo/git/.gitignore-$app" "$tmp/$app/.gitignore"
+    git -C "$tmp/$app" init -q
+done
+cd "$tmp/web"
+for file in AGENTS.md CLAUDE.md GEMINI.md NOTES.md; do
+    git check-ignore -q "$file"
+done
+for file in README.md CONTRIBUTING.md src/notes.md; do
+    if git check-ignore -q "$file"; then exit 1; fi
+done
+
+cd "$tmp/node"
+cp "$repo/node/.npmignore" .
+printf '{"name":"fixture","version":"1.0.0"}\n' >package.json
+touch index.js .env .env.local .env.production .env.example .autoverrc.json
+for file in .env .env.local .env.production; do
+    git check-ignore -q "$file"
+done
+if git check-ignore -q .env.example; then exit 1; fi
+npm pack --dry-run --ignore-scripts --offline --json >"$tmp/pack.json"
+node - "$tmp/pack.json" <<'JS'
+const files = require(process.argv[2])[0].files.map(file => file.path);
+const assert = require("node:assert/strict");
+assert.deepEqual(files.sort(), [".env.example", "index.js", "package.json"]);
+JS
+printf 'Validated starter configuration, Markdown exclusions and npm package contents.\n'

@@ -14,3 +14,7 @@ eslint.config.js
 Makefile
 jsdoc.json
 .nvmrc
+.env
+.env.*
+!.env.example
+.autoverrc.json

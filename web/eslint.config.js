@@ -50,7 +50,7 @@ export default defineConfig([
         linterOptions: { reportUnusedDisableDirectives: true },
     },
     {
-        files: ["**/js/*.js"],
+        files: ["**/js/**/*.js"],
         ignores: commonIgnores,
         plugins: sharedPlugins,
         extends: ["js/recommended"],
@@ -61,7 +61,7 @@ export default defineConfig([
     },
     {
         files: ["**/*.{js,mjs,cjs}"],
-        ignores: ["**/js/*.js", ...commonIgnores],
+        ignores: ["**/js/**/*.js", ...commonIgnores],
         plugins: sharedPlugins,
         extends: ["js/recommended"],
         languageOptions: {

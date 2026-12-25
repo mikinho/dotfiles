@@ -75,6 +75,30 @@ cp -r ~/dotfiles/web/. . && cp ~/dotfiles/git/.gitignore-web .gitignore
 | `git/` | Gitignore templates (`.gitignore-web`, `.gitignore-node`, `.gitignore-python`) |
 | `py/` | Python project configs (ruff via pyproject.toml, editorconfig) |
 
+Both JavaScript starters select Node 26. Use an ES module project
+(`"type": "module"`) and install the shared development dependencies in
+the new project. Keep its lockfile with the project.
+
+```sh
+npm install -D eslint@10 @eslint/js@10 @eslint/json@2 @eslint/markdown@9 \
+    eslint-config-prettier@10 eslint-plugin-prettier@5 \
+    eslint-plugin-simple-import-sort@14 globals@17 prettier@3
+# Web projects also need
+npm install -D htmlhint@1 stylelint@18 stylelint-config-standard-scss@18 \
+    stylelint-config-prettier-scss@1 @stylistic/stylelint-plugin@6
+```
+
+In web projects, browser JavaScript belongs under a `js/` directory at
+any depth. Other JavaScript uses Node globals. Pass `--config .htmlhintrc.json`
+to HTMLHint. The web ignore template deliberately excludes root Markdown
+except README.md and CONTRIBUTING.md to keep local AI instructions out of
+unrelated repositories.
+
+The library template excludes environment files from Git and npm. Keep
+`.env.example` free of real values. Prefer a package.json `files` allowlist
+for the library's entry points and inspect `npm pack --dry-run` before release.
+Python projects use Python 3.12 or later with Ruff and pytest.
+
 ## Validation
 
 Run the focused workstation and shell-startup tests after changing these components:
