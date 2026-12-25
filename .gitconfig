@@ -33,8 +33,20 @@
 [repack]
     usedeltabaseoffset = true
 [branch]
-    autosetupmerge = always
+    autosetupmerge = true
     autosetuprebase = always
+    sort = -committerdate
+[tag]
+    sort = version:refname
+[column]
+    ui = auto
+[diff]
+    algorithm = histogram
+    colorMoved = zebra
+[fetch]
+    prune = true
+[pull]
+    ff = only
 [merge]
     conflictstyle = zdiff3
 [pager]
@@ -42,7 +54,6 @@
     status = false
 [push]
     default = nothing
-    autoSetupRemote = true
 [rebase]
     autosquash = true
 [commit]
