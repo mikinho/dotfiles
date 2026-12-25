@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# Exercise installation and failure paths against disposable inputs.
+set -eu
+repo=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/dotfiles-bootstrap.XXXXXXXX")
+trap 'rm -rf -- "${tmp:?}"' EXIT
+export HOME="$tmp/home" GIT_CONFIG_NOSYSTEM=1
+mkdir -p "$HOME" "$tmp/other" "$tmp/source/mac" "$tmp/source/.ssh"
+cd "$tmp/other"
+touch .unmanaged
+reject() {
+    if "$@" </dev/null >"$tmp/log" 2>&1; then
+        printf 'Unexpected success: %s\n' "$*" >&2
+        exit 1
+    fi
+}
+reject "$repo/setupenv"
+reject "$repo/setupenv" --bogus
+"$repo/setupenv" --plan </dev/null >/dev/null
+[[ -z "$(ls -A "$HOME")" ]]
+mkdir "$HOME/.vimrc" "$HOME/.ssh"
+touch "$HOME/.vimrc/sentinel"
+reject "$repo/setupenv" --replace-existing -f
+[[ -f "$HOME/.vimrc/sentinel" && ! -e "$HOME/.profile" ]]
+mv "$HOME/.vimrc" "$tmp/saved"
+printf 'original\n' > "$HOME/.vimrc"
+printf 'local\n' > "$HOME/.ssh/rc"
+printf 'custom\n' > "$HOME/.ssh/id_ed25519.pub"
+chmod 600 "$HOME/.ssh/rc"
+reject "$repo/setupenv" -f
+"$repo/setupenv" -f --replace-existing >/dev/null
+"$repo/setupenv" -f >/dev/null
+[[ -L "$HOME/.vimrc" && ! -e "$HOME/.unmanaged" ]]
+grep -qx original "$HOME"/.dotfiles-backup.*/.vimrc
+grep -qx local "$HOME/.ssh/rc"
+grep -qx custom "$HOME/.ssh/id_ed25519.pub"
+[[ ! -e "$HOME/.ssh/allowed_signers" ]]
+# Simulate a platform failure without changing the working tree.
+cp "$repo"/{setupenv,.bash*,.editorconfig,.gitconfig,.profile,.prompt,.vimrc,.z*} "$tmp/source/"
+cp "$repo"/.ssh/{rc,id_ed25519.pub} "$tmp/source/.ssh/"
+cp "$repo/mac/.mac" "$tmp/source/mac/"
+touch "$tmp/source/.ssh/ignored"
+printf '#!/bin/sh\necho platform-failed >&2\nexit 17\n' > "$tmp/source/mac/setupenv"
+printf '#!/bin/sh\necho Darwin\n' > "$tmp/uname"
+chmod +x "$tmp/source/mac/setupenv" "$tmp/uname"
+export HOME="$tmp/new" PATH="$tmp:$PATH"
+mkdir -p "$HOME/.ssh"
+touch "$HOME/.ssh/id_ed25519"
+reject "$tmp/source/setupenv" -f
+grep -q platform-failed "$tmp/log"
+[[ ! -e "$HOME/.ssh/ignored" && ! -e "$HOME/.ssh/id_ed25519.pub" ]]
+printf 'Validated bootstrap conflict handling and error propagation.\n'

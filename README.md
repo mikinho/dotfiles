@@ -9,10 +9,22 @@ Supports both **bash** and **zsh** with a shared config architecture that source
 
 ```bash
 git clone https://github.com/mikinho/dotfiles.git && cd dotfiles
-./setupenv          # symlink dotfiles to $HOME
+./setupenv --plan
+./setupenv          # confirm the listed changes
 ```
 
-Use `./setupenv -f` to skip the confirmation prompt.
+Run from any directory with an absolute path to the script. `-f` skips only
+the prompt. Closed input and unknown flags stop without installing. Resolve
+directory conflicts manually. To replace conflicting files or links after
+review, use `--replace-existing`. Originals move to a private
+`~/.dotfiles-backup.XXXXXXXX` directory printed during setup. To restore a
+file, remove its managed link and move that original back. If a step fails,
+inspect the error and backup before rerunning. Completed links are reusable.
+
+Setup only copies missing SSH hooks and public keys. It leaves custom files
+alone and never pairs an existing private key with a new public key.
+Automatic signer additions require a public key matching the tracked one.
+Manage other signing identities and their allowed signers locally.
 
 On macOS, Ghostty and Starship workstation setup are explicit, review-first
 components. The generic bootstrap prints their plan commands but does not

@@ -1,238 +1,172 @@
 #!/usr/bin/env bash
+# Install the listed files into an existing HOME. Run --plan to preview.
+# A conflict or failed step exits nonzero. Rerun after resolving it.
+set -eu
+umask 077
+root=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
+plan=no
+confirm=yes
+replace=no
+backup=
+scratch=
 
-LINKED=0
-FAILED=0
-ERRORS=()
-
-show_usage ()
-{
-    echo
-    echo "Links dotfiles to your $HOME directory"
-    echo
-    echo "USAGE: $0 [-f] [--force]"
-    echo
-    echo "  force        Prevents confirmation prompt to override existing files"
-    echo
-
-    [ ! -z "$1" ] && exit "$1"
+fail() {
+    printf 'setupenv: %s\n' "$*" >&2
+    exit 1
 }
 
-collect_signing_emails ()
-{
-    local CONFIG_PATH
-    local LOCAL_CONFIG="$HOME/.gitconfig.local"
-
-    git config --global --get-all user.email 2>/dev/null || true
-
-    if [ ! -f "$LOCAL_CONFIG" ] || [ -L "$LOCAL_CONFIG" ]; then
-        return
-    fi
-
-    while IFS= read -r CONFIG_PATH
-    do
-        case "$CONFIG_PATH" in
-            \~/*)
-                CONFIG_PATH="$HOME/${CONFIG_PATH#\~/}"
-                ;;
-            /*)
-                ;;
-            *)
-                CONFIG_PATH="$HOME/$CONFIG_PATH"
-                ;;
-        esac
-
-        if [ -f "$CONFIG_PATH" ] && [ ! -L "$CONFIG_PATH" ]; then
-            git config --includes --file "$CONFIG_PATH" \
-                --get-all user.email 2>/dev/null || true
-        fi
-    done < <(
-        git config --file "$LOCAL_CONFIG" \
-            --get-regexp '^includeif\..*\.path$' 2>/dev/null \
-            | sed -E 's/^[^[:space:]]+[[:space:]]+//'
-    )
-}
-
-update_allowed_signers ()
-{
-    local ALLOWED_SIGNERS_FILE="$HOME/.ssh/allowed_signers"
-    local EMAIL
-    local ENTRY
-    local PUBLIC_KEY
-    local PUBLIC_KEY_FILE="$HOME/.ssh/id_ed25519.pub"
-    local TEMPORARY_FILE
-
-    if [ ! -f "$PUBLIC_KEY_FILE" ] || [ -L "$PUBLIC_KEY_FILE" ]; then
-        return
-    fi
-    if [ -e "$ALLOWED_SIGNERS_FILE" ] \
-        && { [ ! -f "$ALLOWED_SIGNERS_FILE" ] || [ -L "$ALLOWED_SIGNERS_FILE" ]; }; then
-        return 1
-    fi
-
-    TEMPORARY_FILE=$(mktemp "$HOME/.ssh/.allowed_signers.XXXXXX") || return 1
-    if [ -f "$ALLOWED_SIGNERS_FILE" ]; then
-        if ! cp -p "$ALLOWED_SIGNERS_FILE" "$TEMPORARY_FILE"; then
-            rm -f "$TEMPORARY_FILE"
-            return 1
-        fi
-    fi
-
-    PUBLIC_KEY=$(cat "$PUBLIC_KEY_FILE")
-    if [ -z "$PUBLIC_KEY" ]; then
-        rm -f "$TEMPORARY_FILE"
-        return 1
-    fi
-    while IFS= read -r EMAIL
-    do
-        [ -n "$EMAIL" ] || continue
-        ENTRY="$EMAIL $PUBLIC_KEY"
-        if ! grep -Fqx -- "$ENTRY" "$TEMPORARY_FILE"; then
-            printf '%s\n' "$ENTRY" >> "$TEMPORARY_FILE"
-        fi
-    done < <(collect_signing_emails)
-
-    if ! mv -f "$TEMPORARY_FILE" "$ALLOWED_SIGNERS_FILE"; then
-        rm -f "$TEMPORARY_FILE"
-        return 1
-    fi
-    chmod 644 "$ALLOWED_SIGNERS_FILE"
-}
-
-link_dotfiles ()
-{
-    local FILE
-
-    if [ -z "$1" ]; then
-        return
-    fi
-
-    pushd "$1" > /dev/null || return
-
-    for FILE in .*
-    do
-        if [[ "$FILE" == "." ]] || [[ "$FILE" == ".." ]] || [[ "$FILE" == ".git" ]]; then
-            continue
-        fi
-
-        if [[ "$FILE" == ".ssh" ]]; then
-            # make our ~/.ssh if it doesn't exist
-            if ! mkdir -p "$HOME/.ssh"; then
-                ERRORS+=("Failed to create $HOME/.ssh")
-                ((++FAILED))
-                continue
-            fi
-            chmod 700 "$HOME/.ssh"
-
-            # Copy tracked public SSH material before generating derived files.
-            if cp -rfv "$PWD/$FILE/"* "$HOME/$FILE/"; then
-                ((++LINKED))
-            else
-                ERRORS+=("Failed to copy $FILE")
-                ((++FAILED))
-                continue
-            fi
-
-            # setup proper permissions on existing keys
-            [[ -e "$HOME/.ssh/id_rsa" ]] && chmod 600 "$HOME/.ssh/id_rsa"
-            [[ -e "$HOME/.ssh/id_rsa.pub" ]] && chmod 644 "$HOME/.ssh/id_rsa.pub"
-            [[ -e "$HOME/.ssh/id_ed25519" ]] && chmod 600 "$HOME/.ssh/id_ed25519"
-            [[ -e "$HOME/.ssh/id_ed25519.pub" ]] && chmod 644 "$HOME/.ssh/id_ed25519.pub"
-
-            touch "$HOME/.ssh/authorized_keys"
-            chmod 644 "$HOME/.ssh/authorized_keys"
-            touch "$HOME/.ssh/known_hosts"
-            chmod 644 "$HOME/.ssh/known_hosts"
-
-            # Preserve existing signers and add identities from local Git profiles.
-            if ! update_allowed_signers; then
-                ERRORS+=("Failed to update .ssh/allowed_signers")
-                ((++FAILED))
-            fi
-
-            continue
-        fi
-
-        if [ -e "$FILE" ]; then
-            if [ -d "$HOME/$FILE" ]; then
-                rm -rf "${HOME:?HOME must be set}/$FILE"
-            fi
-            if ln -fsv "$PWD/$FILE" "$HOME/$FILE"; then
-                ((++LINKED))
-            else
-                ERRORS+=("Failed to link $FILE")
-                ((++FAILED))
-            fi
-        fi
-    done
-
-    popd > /dev/null || return
-}
-
-if [ "$1" == "--help" ]; then
-    show_usage 64
-fi
-
-if [[ "$1" != "--force" && "$1" != "-f" ]]; then
-    echo
-    read -r -p "This may overwrite existing files in your home directory. Are you sure? (Y/n) " -n 1
-    echo
-    case $REPLY in
-        [Nn]*)
-            exit 64
-            ;;
+for option in "$@"; do
+    case "$option" in
+        --plan) plan=yes ;;
+        -f|--force) confirm=no ;;
+        --replace-existing) replace=yes ;;
+        -h|--help)
+            printf 'Usage: %s [--plan] [-f|--force] [--replace-existing]\n' "$0"
+            exit 0 ;;
+        *) fail "unknown option: $option" ;;
     esac
-fi
+done
 
-# Link dotfiles from this dir
-link_dotfiles "${PWD}"
-
-# Copy bin files from this dir
-if [ -d "./bin" ]; then
-    cp -rfv "${PWD}/bin" "$HOME"
-fi
-
-# Source platform specific profile
-UNAME=$(uname)
-
-case $UNAME in
-    "")
-        ;;
-    "Darwin")
-        PLATFORM=mac
-        ;;
-    *)
-        PLATFORM="$(tr '[:upper:]' '[:lower:]' <<< "$UNAME")"
-        ;;
+case ${HOME:-} in /*) ;; *) fail 'HOME must be absolute' ;; esac
+home=$(CDPATH='' cd -- "$HOME" && pwd -P) || fail 'HOME must exist'
+[[ "$home" != / && "$home" != "$root" ]] || fail 'invalid home directory'
+ssh_dir="$home/.ssh"
+files=(.bash_aliases .bash_profile .bashrc .editorconfig .gitconfig .profile .prompt .vimrc .zprofile .zshenv .zshrc)
+platform=$(uname -s)
+case "$platform" in
+    Darwin) files+=(mac/.mac) ;;
+    Linux) files+=(linux/.linux) ;;
 esac
 
-if [ -d "$PLATFORM" ]; then
-    pushd "$PLATFORM" > /dev/null || exit 1
-
-    # Link dotfiles from platform dir
-    link_dotfiles "${PWD}"
-
-    # Run setupenv if exists
-    if [ -x "./setupenv" ]; then
-        ./setupenv
+# Preflight the entire list before changing anything. Never replace a directory.
+links=()
+conflicts=0
+for file in "${files[@]}"; do
+    source_file="$root/$file"
+    target="$home/${file##*/}"
+    [[ -f "$source_file" && ! -L "$source_file" ]] || fail "invalid source: $source_file"
+    if [[ -L "$target" && "$(readlink "$target")" == "$source_file" ]]; then
+        continue
     fi
-
-    # Copy bin files from platform dir
-    if [ -d "./bin" ]; then
-        cp -rfv "${PWD}/bin" "$HOME"
+    if [[ -e "$target" || -L "$target" ]]; then
+        if [[ ! -L "$target" && ! -f "$target" ]]; then
+            fail "move this directory or special file manually: $target"
+        fi
+        printf 'Conflict (backup required): %s\n' "$target"
+        ((++conflicts))
     fi
+    printf 'Link %s -> %s\n' "$target" "$source_file"
+    links+=("$file")
+done
 
-    popd > /dev/null || true
+[[ ! -L "$ssh_dir" && ( ! -e "$ssh_dir" || -d "$ssh_dir" ) ]] || fail "expected a real directory: $ssh_dir"
+for file in rc id_ed25519.pub; do
+    [[ -f "$root/.ssh/$file" && ! -L "$root/.ssh/$file" ]] || fail "invalid SSH source: $file"
+    if [[ -e "$ssh_dir/$file" || -L "$ssh_dir/$file" ]]; then
+        printf 'Keep %s\n' "$ssh_dir/$file"
+    elif [[ "$file" == id_ed25519.pub && ( -e "$ssh_dir/id_ed25519" || -L "$ssh_dir/id_ed25519" ) ]]; then
+        printf 'Keep existing private key without installing a different public key\n'
+    else
+        printf 'Copy %s\n' "$ssh_dir/$file"
+    fi
+done
+printf 'Merge local Git identities into allowed_signers when the managed public key matches.\n'
+if [[ "$plan" == yes ]]; then
+    if [[ "$platform" == Darwin ]]; then
+        "$root/mac/setupenv" --plan
+    fi
+    exit 0
+fi
+if (( conflicts )) && [[ "$replace" != yes ]]; then
+    fail 'review conflicts with --plan, then use --replace-existing to back up and replace'
+fi
+if [[ "$confirm" == yes ]]; then
+    read -r -p 'Apply these changes? [y/N] ' reply || fail 'confirmation required'
+    case "$reply" in y|Y|yes|YES|Yes) ;; *) fail 'cancelled' ;; esac
 fi
 
-# Summary
-echo
-echo "Done: $LINKED linked, $FAILED failed"
+cleanup() {
+    if [[ -n "$scratch" ]]; then
+        rm -f -- "$scratch"
+    fi
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
 
-if [ ${#ERRORS[@]} -gt 0 ]; then
-    echo
-    echo "Errors:"
-    for err in "${ERRORS[@]}"; do
-        echo "  - $err"
-    done
-    exit 1
+for file in ${links[@]+"${links[@]}"}; do
+    target="$home/${file##*/}"
+    if [[ -e "$target" || -L "$target" ]]; then
+        [[ "$replace" == yes && ( -L "$target" || -f "$target" ) ]] || fail "unexpected conflict: $target"
+        if [[ -z "$backup" ]]; then
+            backup=$(mktemp -d "$home/.dotfiles-backup.XXXXXXXX")
+            printf 'Preserving originals in %s\n' "$backup"
+        fi
+        mv "$target" "$backup/"
+    fi
+    ln -s "$root/$file" "$target"
+done
+
+mkdir -p "$ssh_dir"
+for file in rc id_ed25519.pub; do
+    if [[ "$file" == id_ed25519.pub && ( -e "$ssh_dir/id_ed25519" || -L "$ssh_dir/id_ed25519" ) ]]; then
+        continue
+    fi
+    if [[ ! -e "$ssh_dir/$file" && ! -L "$ssh_dir/$file" ]]; then
+        cp -n "$root/.ssh/$file" "$ssh_dir/$file"
+    fi
+done
+
+# A missing Git key is normal. Propagate malformed configuration and I/O errors.
+read_config() {
+    git config "$@" || [[ $? == 1 ]]
+}
+
+merge_signers() {
+    local signers="$ssh_dir/allowed_signers" key="$ssh_dir/id_ed25519.pub"
+    local record config email entry public_key emails
+    [[ -f "$key" && ! -L "$key" ]] || return 0
+    cmp -s "$key" "$root/.ssh/id_ed25519.pub" || return 0
+    [[ ! -L "$signers" && ( ! -e "$signers" || -f "$signers" ) ]] || fail "invalid target: $signers"
+    public_key=$(cat "$key")
+    [[ -n "$public_key" ]] || fail 'empty public key'
+    scratch=$(mktemp "$ssh_dir/.allowed_signers.XXXXXXXX")
+    if [[ -f "$signers" ]]; then
+        cp -p "$signers" "$scratch"
+    fi
+    emails=$(read_config --global --includes --get-all user.email)
+    if [[ -f "$home/.gitconfig.local" && ! -L "$home/.gitconfig.local" ]]; then
+        # Git separates each key from its value with LF and ends records with NUL.
+        read_config --file "$home/.gitconfig.local" --get-regexp '^includeif\..*\.path$' >/dev/null
+        while IFS= read -r -d '' record; do
+            config=${record#*$'\n'}
+            case "$config" in
+                \~/*) config="$home/${config#\~/}" ;;
+                /*) ;;
+                *) config="$home/$config" ;;
+            esac
+            if [[ -f "$config" && ! -L "$config" ]]; then
+                emails+=$'\n'$(read_config --includes --file "$config" --get-all user.email)
+            fi
+        done < <(git config --null --file "$home/.gitconfig.local" --get-regexp '^includeif\..*\.path$')
+    fi
+    while IFS= read -r email; do
+        [[ -n "$email" ]] || continue
+        entry="$email $public_key"
+        if ! grep -Fqx -- "$entry" "$scratch"; then
+            if [[ -s "$scratch" && -n "$(tail -c 1 "$scratch")" ]]; then
+                printf '\n' >>"$scratch"
+            fi
+            printf '%s\n' "$entry" >>"$scratch"
+        fi
+    done <<< "$emails"
+    if [[ ! -f "$signers" ]] || ! cmp -s "$scratch" "$signers"; then
+        mv "$scratch" "$signers"
+        scratch=
+    fi
+}
+
+merge_signers
+if [[ "$platform" == Darwin ]]; then
+    "$root/mac/setupenv"
 fi
+printf 'Dotfiles setup complete.\n'

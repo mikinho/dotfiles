@@ -45,8 +45,8 @@ chmod 0755 "$FAKE_BIN/uname"
 # The literal tilde verifies setupenv's local include-path expansion.
 # shellcheck disable=SC2088
 git config --file "$TEST_HOME/.gitconfig.local" \
-    'includeIf.gitdir:~/dev/private/.path' '~/.gitconfig-private'
-git config --file "$TEST_HOME/.gitconfig-private" user.email "$PRIVATE_EMAIL"
+    'includeIf.gitdir:~/dev/Client One/.path' '~/.gitconfig private'
+git config --file "$TEST_HOME/.gitconfig private" user.email "$PRIVATE_EMAIL"
 
 public_key=$(cat "$REPOSITORY_ROOT/.ssh/id_ed25519.pub")
 printf '%s %s\n' "$PRESERVED_EMAIL" "$public_key" \
