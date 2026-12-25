@@ -37,8 +37,25 @@ set ttyfast
 
 " Files
 set nobackup
-set nowritebackup
-set noswapfile
+set writebackup
+" Keep recovery data out of projects. Never use a shared or linked directory.
+for s:kind in ['swap', 'undo']
+    let s:dir = expand('~/.vim/' . s:kind)
+    if !isdirectory(s:dir)
+        silent! call mkdir(s:dir, 'p', 0700)
+    endif
+    if getftype(s:dir) ==# 'dir' && getfperm(s:dir) ==# 'rwx------'
+        if s:kind ==# 'swap'
+            let &directory = s:dir . '//'
+            set swapfile
+        elseif has('persistent_undo')
+            let &undodir = s:dir . '//'
+            set undofile
+        endif
+    elseif s:kind ==# 'swap'
+        set noswapfile
+    endif
+endfor
 set autoread
 
 " Colors
@@ -52,9 +69,25 @@ endif
 set list
 set listchars=tab:»·,trail:·,nbsp:·
 
-" Trim trailing whitespace on save
-autocmd BufWritePre * :%s/\s\+$//e
-
-" Filetype specific
 filetype plugin indent on
-autocmd FileType make setlocal noexpandtab
+
+" Limit automatic edits to code. Preserve the cursor and last search.
+function! s:TrimCode() abort
+    if &binary || !&modifiable || &buftype !=# ''
+        return
+    endif
+    let view = winsaveview()
+    try
+        silent! keepjumps keeppatterns %s/\s\+$//e
+    finally
+        call winrestview(view)
+    endtry
+endfunction
+
+augroup dotfiles
+    autocmd!
+    autocmd FileType make setlocal noexpandtab
+    autocmd BufWritePre *.js,*.mjs,*.cjs,*.ts,*.css,*.scss,*.py,*.c,*.h,*.cpp,*.sh call <SID>TrimCode()
+    autocmd BufReadPost * if &buftype ==# '' && line("'\"") > 0 && line("'\"") <= line('$') |
+                \ execute "normal! g`\"" | endif
+augroup END

@@ -53,10 +53,10 @@ __source "$HOME/.profile"
 # Enable programmable completion features.
 __source /etc/bash_completion
 
-export EDITOR=vim
-
-# Avoid successive duplicates in the bash command history.
-export HISTCONTROL=ignoredups
+# Keep a leading space out of history and skip consecutive duplicates.
+HISTCONTROL=ignoreboth
+HISTSIZE=50000
+HISTFILESIZE=50000
 
 # Case-insensitive globbing (used in pathname expansion)
 shopt -s nocaseglob
@@ -66,9 +66,6 @@ shopt -s histappend
 
 # Autocorrect typos in path names when using `cd`
 shopt -s cdspell
-
-# set the number of open files to be 1024
-ulimit -S -n 1024
 
 # Source .bash_aliases and .prompt
 __source "$HOME/.bash_aliases" "$HOME/.prompt"

@@ -90,6 +90,18 @@ tests/dotfiles-startup
 tests/git-identity
 ```
 
+## Shell and editor behavior
+
+Bash and zsh retain up to 50,000 history entries. A leading space skips
+persistent history for that command. Existing EDITOR and VISUAL choices take
+precedence over the Vim default. On macOS, `updateall` updates Homebrew and
+global npm packages. Use `updateall macos` separately for system updates.
+
+Vim stores swap and persistent undo data under private `~/.vim/swap` and
+`~/.vim/undo` directories. These can contain earlier file contents.
+Use `vim -u NONE -n -i NONE` for a session without those recovery writes.
+Saving code trims trailing spaces for selected extensions. Markdown is preserved.
+
 ## Customization
 
 Machine-specific config that shouldn't be tracked by git goes in:

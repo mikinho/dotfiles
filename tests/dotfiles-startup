@@ -128,6 +128,7 @@ HOME="$TEST_HOME" \
         alias flushdns >/dev/null || exit 1
         (( $+functions[compinit] )) || exit 1
         [[ "$HISTFILE" = "$HOME/.zsh_history" ]] || exit 1
+        [[ "$HISTSIZE:$SAVEHIST" == 50000:50000 && -o histignorespace ]] || exit 1
         local_bin_count=0
         for directory in "${path[@]}"; do
             if [[ "$directory" = "$HOME/.local/bin" ]]; then

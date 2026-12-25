@@ -1,8 +1,8 @@
 # .profile
 
-function __add_to_path
+__add_to_path()
 {
-    while (( "$#" )); do
+    while [ "$#" -gt 0 ]; do
         if [ -d "$1" ]; then
             case ":$PATH:" in
                 *:"$1":*)
@@ -23,53 +23,62 @@ __add_to_path "$HOME/.local/bin"
 __add_to_path "$HOME/.luarocks/bin"
 
 # Add JAVA_HOME
-if [ -x /usr/libexec/java_home ] && /usr/libexec/java_home &>/dev/null; then
-    JAVA_HOME=$(/usr/libexec/java_home)
+if [ -x /usr/libexec/java_home ] && __java_home=$(/usr/libexec/java_home 2>/dev/null); then
+    JAVA_HOME=$__java_home
     export JAVA_HOME
 fi
 
+unset __java_home
+
+export EDITOR="${EDITOR:-vim}"
+export VISUAL="${VISUAL:-$EDITOR}"
+
 # ssh-add returns 1 for a reachable agent with no identities.
-function __agent_ready
+__agent_ready()
 {
-    [[ -S "$1" ]] || return 1
-    SSH_AUTH_SOCK="$1" /usr/bin/ssh-add -l || [[ $? == 1 ]]
+    [ -S "$1" ] || return 1
+    SSH_AUTH_SOCK="$1" /usr/bin/ssh-add -l || [ "$?" -eq 1 ]
 }
 
-function __start_local_agent
+__start_local_agent()
 {
-    local socket="$1"
     /usr/bin/lockf -t 2 9 || return 1
 
     # Another login may have started the agent while we waited.
-    [[ ! -L "$socket" ]] || return 1
-    if [[ -e "$socket" ]]; then
-        [[ -S "$socket" && -O "$socket" ]] || return 1
-        __agent_ready "$socket" && return 0
-        /bin/unlink "$socket" || return 1
+    [ ! -L "$1" ] || return 1
+    if [ -e "$1" ]; then
+        # macOS Bash and zsh support the ownership test required here.
+        # shellcheck disable=SC3067
+        [ -S "$1" ] && [ -O "$1" ] || return 1
+        __agent_ready "$1" && return 0
+        /bin/unlink "$1" || return 1
     fi
-    /usr/bin/ssh-agent -s -a "$socket" -t 8h 9>&-
+    /usr/bin/ssh-agent -s -a "$1" -t 8h 9>&-
 }
 
-function __init_ssh_agent
+__init_ssh_agent()
 {
-    local socket
-    [[ "$OSTYPE" == darwin* ]] || return 0
-    [[ $- == *i* || -n "${SSH_CONNECTION:-}" ]] || return 0
+    # Only macOS Bash and zsh expose the platform flag used by this helper.
+    # shellcheck disable=SC3028
+    case ${OSTYPE:-} in darwin*) ;; *) return 0 ;; esac
+    case $- in *i*) ;; *) [ -n "${SSH_CONNECTION:-}" ] || return 0 ;; esac
     __agent_ready "${SSH_AUTH_SOCK:-}" && return 0
 
     # Never adopt a forwarded socket from a different login.
-    socket=$(/bin/launchctl getenv SSH_AUTH_SOCK) || socket=
-    if ! __agent_ready "$socket"; then
-        socket="$HOME/.ssh/local-agent.sock"
-        [[ -d "$HOME/.ssh" && -O "$HOME/.ssh" && ! -L "$HOME/.ssh" ]] || return 1
-        [[ ! -L "$socket" && ! -L "$socket.lock" ]] || return 1
-        if ! __agent_ready "$socket"; then
-            (umask 077; __start_local_agent "$socket" 9>>"$socket.lock") || return 1
-            __agent_ready "$socket" || return 1
+    set -- "$(/bin/launchctl getenv SSH_AUTH_SOCK || :)"
+    if ! __agent_ready "$1"; then
+        set -- "$HOME/.ssh/local-agent.sock"
+        # macOS Bash and zsh support the ownership test required here.
+        # shellcheck disable=SC3067
+        [ -d "$HOME/.ssh" ] && [ -O "$HOME/.ssh" ] && [ ! -L "$HOME/.ssh" ] || return 1
+        [ ! -L "$1" ] && [ ! -L "$1.lock" ] || return 1
+        if ! __agent_ready "$1"; then
+            (umask 077; __start_local_agent "$1" 9>>"$1.lock") || return 1
+            __agent_ready "$1" || return 1
         fi
     fi
     unset SSH_AGENT_PID
-    export SSH_AUTH_SOCK="$socket"
+    export SSH_AUTH_SOCK="$1"
 }
 
 __init_ssh_agent </dev/null >/dev/null 2>&1 || :

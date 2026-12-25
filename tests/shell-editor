@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# Check login defaults, mocked update routing and noninteractive Vim saves.
+set -eu
+repo=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/dotfiles-editor.XXXXXXXX")
+trap 'rm -rf -- "${tmp:?}"' EXIT
+export HOME="$tmp" ZDOTDIR="$tmp" REPO="$repo"
+unset EDITOR VISUAL SSH_CONNECTION VIMINIT EXINIT
+mkdir -p "$HOME/.local/bin"
+cd "$HOME"
+for shell in sh bash zsh dash; do
+    command -v "$shell" >/dev/null || continue
+    # Expand fixture variables inside the shell being checked.
+    # shellcheck disable=SC2016
+    "$shell" -ec '
+        . "$REPO/.profile"
+        before=$PATH
+        . "$REPO/.profile"
+        test "$EDITOR:$VISUAL" = vim:vim
+        test "$before" = "$PATH"
+        case ":$PATH:" in *:"$HOME/.local/bin":*) ;; *) exit 1 ;; esac
+    ' >output 2>&1
+    test ! -s output
+done
+for shell in bash zsh; do
+    # Expand fixture variables inside the shell being checked.
+    # shellcheck disable=SC2016
+    "$shell" -ec '
+        brew() { echo "brew $*" >>actions; return 1; }
+        npm() { echo "npm $*" >>actions; }
+        sudo() { echo "sudo $*" >>actions; }
+        . "$REPO/mac/.mac"
+        if updateall 2>err; then exit 1; fi
+        grep -q Homebrew err
+        updateall macos
+    '
+    printf 'brew update\nnpm update -g\nsudo softwareupdate -i -a\n' | cmp - actions
+    : >actions
+done
+bash --noprofile --norc -c '
+    before=$(ulimit -Sn)
+    . "$REPO/.bashrc"
+    test "$before" = "$(ulimit -Sn)" && test "$HISTSIZE:$HISTCONTROL" = 50000:ignoreboth
+'
+printf 'one  \ntwo\nthree\n' >expected
+cp expected sample.md
+cp expected sample.js
+vim -Nu "$repo/.vimrc" -i "$HOME/info" -es sample.md -c 'normal! 2G' -c wq
+cmp expected sample.md
+vim -Nu "$repo/.vimrc" -i "$HOME/info" -es -c 'edit sample.md' -c 'if line(".") != 2 | cquit | endif' -c q
+vim -Nu "$repo/.vimrc" -i NONE -es sample.js \
+    -c 'if !&swapfile || !&undofile | cquit | endif' -c wq
+printf 'one\ntwo\nthree\n' | cmp - sample.js
+test -n "$(find "$HOME/.vim/undo" -type f -print)"
+printf 'Validated shell defaults, update selection and Vim recovery settings.\n'
