@@ -41,7 +41,7 @@
     color = true
     status = false
 [push]
-    default = current
+    default = nothing
     autoSetupRemote = true
 [rebase]
     autosquash = true
