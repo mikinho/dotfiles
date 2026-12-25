@@ -1,163 +1,203 @@
 #!/usr/bin/env bash
 # Install the listed files into an existing HOME. Run --plan to preview.
 # A conflict or failed step exits nonzero. Rerun after resolving it.
-set -eu
+set -euo pipefail
 umask 077
 root=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
 plan=no
 confirm=yes
 replace=no
-backup=
+links=()
+copies=()
+conflicts=0
 scratch=
+public_key=
+emails=
 
 fail() {
     printf 'setupenv: %s\n' "$*" >&2
     exit 1
 }
 
-for option in "$@"; do
-    case "$option" in
-        --plan) plan=yes ;;
-        -f|--force) confirm=no ;;
-        --replace-existing) replace=yes ;;
-        -h|--help)
-            printf 'Usage: %s [--plan] [-f|--force] [--replace-existing]\n' "$0"
-            exit 0 ;;
-        *) fail "unknown option: $option" ;;
-    esac
-done
+parse_arguments() {
+    local option
+    for option in "$@"; do
+        case "$option" in
+            --plan) plan=yes ;;
+            -f|--force) confirm=no ;;
+            --replace-existing) replace=yes ;;
+            -h|--help)
+                printf 'Usage: %s [--plan] [-f|--force] [--replace-existing]\n' "$0"
+                exit 0 ;;
+            *) fail "unknown option: $option" ;;
+        esac
+    done
+}
 
-case ${HOME:-} in /*) ;; *) fail 'HOME must be absolute' ;; esac
-home=$(CDPATH='' cd -- "$HOME" && pwd -P) || fail 'HOME must exist'
-[[ "$home" != / && "$home" != "$root" ]] || fail 'invalid home directory'
-ssh_dir="$home/.ssh"
-files=(.bash_aliases .bash_profile .bashrc .editorconfig .gitconfig .profile .prompt .vimrc .zprofile .zshenv .zshrc)
-platform=$(uname -s)
-case "$platform" in
-    Darwin) files+=(mac/.mac) ;;
-    Linux) files+=(linux/.linux) ;;
-esac
+# A missing key is normal. Other Git errors must stop preflight.
+read_config() {
+    git config "$@" || [[ $? == 1 ]]
+}
 
-# Preflight the entire list before changing anything. Never replace a directory.
-links=()
-conflicts=0
-for file in "${files[@]}"; do
-    source_file="$root/$file"
-    target="$home/${file##*/}"
-    [[ -f "$source_file" && ! -L "$source_file" ]] || fail "invalid source: $source_file"
-    if [[ -L "$target" && "$(readlink "$target")" == "$source_file" ]]; then
-        continue
-    fi
-    if [[ -e "$target" || -L "$target" ]]; then
-        if [[ ! -L "$target" && ! -f "$target" ]]; then
-            fail "move this directory or special file manually: $target"
+# Read the proposed config before linking it. Git separates key and value
+# with LF and terminates records with NUL, including paths with spaces.
+collect_emails() {
+    local record value
+    read_config --file "$root/.gitconfig" --includes --null \
+        --get-regexp '^(user\.email|includeif\..*\.path)$' |
+    while IFS= read -r -d '' record; do
+        value=${record#*$'\n'}
+        if [[ "${record%%$'\n'*}" == user.email ]]; then
+            printf '%s\n' "$value"
+            continue
         fi
-        printf 'Conflict (backup required): %s\n' "$target"
-        ((++conflicts))
-    fi
-    printf 'Link %s -> %s\n' "$target" "$source_file"
-    links+=("$file")
-done
+        case "$value" in
+            \~/*) value="$home/${value#\~/}" ;;
+            /*) ;;
+            *) value="$home/$value" ;;
+        esac
+        if [[ -f "$value" && ! -L "$value" ]]; then
+            read_config --includes --file "$value" --get-all user.email || return 1
+        fi
+    done
+}
 
-[[ ! -L "$ssh_dir" && ( ! -e "$ssh_dir" || -d "$ssh_dir" ) ]] || fail "expected a real directory: $ssh_dir"
-for file in rc id_ed25519.pub; do
-    [[ -f "$root/.ssh/$file" && ! -L "$root/.ssh/$file" ]] || fail "invalid SSH source: $file"
-    if [[ -e "$ssh_dir/$file" || -L "$ssh_dir/$file" ]]; then
-        printf 'Keep %s\n' "$ssh_dir/$file"
-    elif [[ "$file" == id_ed25519.pub && ( -e "$ssh_dir/id_ed25519" || -L "$ssh_dir/id_ed25519" ) ]]; then
-        printf 'Keep existing private key without installing a different public key\n'
-    else
-        printf 'Copy %s\n' "$ssh_dir/$file"
+plan_links() {
+    local file source_file target
+    local files=(.bash_aliases .bash_profile .bashrc .editorconfig .gitconfig
+                 .profile .prompt .vimrc .zprofile .zshenv .zshrc)
+    case "$platform" in
+        Darwin) files+=(mac/.mac) ;;
+        Linux) files+=(linux/.linux) ;;
+    esac
+
+    for file in "${files[@]}"; do
+        source_file="$root/$file"
+        target="$home/${file##*/}"
+        [[ -f "$source_file" && ! -L "$source_file" ]] || fail "invalid source: $source_file"
+        if [[ -L "$target" && "$(readlink "$target")" == "$source_file" ]]; then
+            continue
+        fi
+        if [[ -e "$target" || -L "$target" ]]; then
+            if [[ ! -L "$target" && ! -f "$target" ]]; then
+                fail "move this directory or special file manually: $target"
+            fi
+            printf 'Conflict (backup required): %s\n' "$target"
+            ((++conflicts))
+        fi
+        printf 'Link %s -> %s\n' "$target" "$source_file"
+        links+=("$file")
+    done
+}
+
+# Use the same eligibility check again at apply time if the home has changed.
+can_copy_ssh() {
+    [[ ! -e "$ssh_dir/$1" && ! -L "$ssh_dir/$1" ]] || return 1
+    [[ "$1" != id_ed25519.pub || ( ! -e "$ssh_dir/id_ed25519" && ! -L "$ssh_dir/id_ed25519" ) ]]
+}
+
+managed_key_matches() {
+    local key="$ssh_dir/id_ed25519.pub"
+    [[ -f "$key" && ! -L "$key" ]] && cmp -s "$key" "$root/.ssh/id_ed25519.pub"
+}
+
+check_signers() {
+    if [[ -L "$signers" || ( -e "$signers" && ! -f "$signers" ) ]]; then
+        fail "invalid target: $signers"
     fi
-done
-printf 'Merge local Git identities into allowed_signers when the managed public key matches.\n'
-if [[ "$plan" == yes ]]; then
-    if [[ "$platform" == Darwin ]]; then
-        "$root/mac/setupenv" --plan
+    if [[ -f "$signers" && ( ! -r "$signers" || ! -w "$signers" ) ]]; then
+        fail "cannot update $signers"
     fi
-    exit 0
-fi
-if (( conflicts )) && [[ "$replace" != yes ]]; then
-    fail 'review conflicts with --plan, then use --replace-existing to back up and replace'
-fi
-if [[ "$confirm" == yes ]]; then
+    if [[ -d "$ssh_dir" && ( ! -w "$ssh_dir" || ! -x "$ssh_dir" ) ]]; then
+        fail "cannot write to $ssh_dir"
+    fi
+}
+
+plan_ssh() {
+    local file
+    [[ ! -L "$ssh_dir" && ( ! -e "$ssh_dir" || -d "$ssh_dir" ) ]] || fail "expected a real directory: $ssh_dir"
+    for file in rc id_ed25519.pub; do
+        [[ -f "$root/.ssh/$file" && ! -L "$root/.ssh/$file" ]] || fail "invalid SSH source: $file"
+        if can_copy_ssh "$file"; then
+            printf 'Copy %s\n' "$ssh_dir/$file"
+            copies+=("$file")
+        else
+            printf 'Keep local SSH configuration for %s\n' "$file"
+        fi
+    done
+
+    # Preserve custom signing setups, including a private key without a public file.
+    if ! can_copy_ssh id_ed25519.pub && ! managed_key_matches; then
+        return 0
+    fi
+    check_signers
+    public_key=$(cat "$root/.ssh/id_ed25519.pub")
+    [[ -n "$public_key" ]] || fail 'empty public key'
+    printf 'Merge local Git identities into %s\n' "$signers"
+}
+
+preflight() {
+    case ${HOME:-} in /*) ;; *) fail 'HOME must be absolute' ;; esac
+    home=$(CDPATH='' cd -- "$HOME" && pwd -P) || fail 'HOME must exist'
+    [[ "$home" != / && "$home" != "$root" ]] || fail 'invalid home directory'
+    ssh_dir="$home/.ssh"
+    signers="$ssh_dir/allowed_signers"
+    platform=$(uname -s)
+    plan_links
+    emails=$(collect_emails) || fail 'cannot read Git identities'
+    plan_ssh
+}
+
+confirm_install() {
+    local reply
+    if (( conflicts )) && [[ "$replace" != yes ]]; then
+        fail 'review conflicts with --plan, then use --replace-existing to back up and replace'
+    fi
+    [[ "$confirm" == yes ]] || return 0
     read -r -p 'Apply these changes? [y/N] ' reply || fail 'confirmation required'
     case "$reply" in y|Y|yes|YES|Yes) ;; *) fail 'cancelled' ;; esac
-fi
+}
+
+apply_links() {
+    local file target backup=
+    # Bash 3.2 treats empty arrays as unset under nounset.
+    for file in ${links[@]+"${links[@]}"}; do
+        target="$home/${file##*/}"
+        if [[ -e "$target" || -L "$target" ]]; then
+            [[ "$replace" == yes && ( -L "$target" || -f "$target" ) ]] || fail "unexpected conflict: $target"
+            if [[ -z "$backup" ]]; then
+                backup=$(mktemp -d "$home/.dotfiles-backup.XXXXXXXX")
+                printf 'Preserving originals in %s\n' "$backup"
+            fi
+            mv "$target" "$backup/"
+        fi
+        ln -s "$root/$file" "$target"
+    done
+}
 
 cleanup() {
     if [[ -n "$scratch" ]]; then
         rm -f -- "$scratch"
     fi
 }
-trap cleanup EXIT
-trap 'exit 1' HUP INT TERM
-
-for file in ${links[@]+"${links[@]}"}; do
-    target="$home/${file##*/}"
-    if [[ -e "$target" || -L "$target" ]]; then
-        [[ "$replace" == yes && ( -L "$target" || -f "$target" ) ]] || fail "unexpected conflict: $target"
-        if [[ -z "$backup" ]]; then
-            backup=$(mktemp -d "$home/.dotfiles-backup.XXXXXXXX")
-            printf 'Preserving originals in %s\n' "$backup"
-        fi
-        mv "$target" "$backup/"
-    fi
-    ln -s "$root/$file" "$target"
-done
-
-mkdir -p "$ssh_dir"
-for file in rc id_ed25519.pub; do
-    if [[ "$file" == id_ed25519.pub && ( -e "$ssh_dir/id_ed25519" || -L "$ssh_dir/id_ed25519" ) ]]; then
-        continue
-    fi
-    if [[ ! -e "$ssh_dir/$file" && ! -L "$ssh_dir/$file" ]]; then
-        cp -n "$root/.ssh/$file" "$ssh_dir/$file"
-    fi
-done
-
-# A missing Git key is normal. Propagate malformed configuration and I/O errors.
-read_config() {
-    git config "$@" || [[ $? == 1 ]]
-}
 
 merge_signers() {
-    local signers="$ssh_dir/allowed_signers" key="$ssh_dir/id_ed25519.pub"
-    local record config email entry public_key emails
-    [[ -f "$key" && ! -L "$key" ]] || return 0
-    cmp -s "$key" "$root/.ssh/id_ed25519.pub" || return 0
-    [[ ! -L "$signers" && ( ! -e "$signers" || -f "$signers" ) ]] || fail "invalid target: $signers"
-    public_key=$(cat "$key")
-    [[ -n "$public_key" ]] || fail 'empty public key'
+    local email entry
+    check_signers
     scratch=$(mktemp "$ssh_dir/.allowed_signers.XXXXXXXX")
     if [[ -f "$signers" ]]; then
         cp -p "$signers" "$scratch"
     fi
-    emails=$(read_config --global --includes --get-all user.email)
-    if [[ -f "$home/.gitconfig.local" && ! -L "$home/.gitconfig.local" ]]; then
-        # Git separates each key from its value with LF and ends records with NUL.
-        read_config --file "$home/.gitconfig.local" --get-regexp '^includeif\..*\.path$' >/dev/null
-        while IFS= read -r -d '' record; do
-            config=${record#*$'\n'}
-            case "$config" in
-                \~/*) config="$home/${config#\~/}" ;;
-                /*) ;;
-                *) config="$home/$config" ;;
-            esac
-            if [[ -f "$config" && ! -L "$config" ]]; then
-                emails+=$'\n'$(read_config --includes --file "$config" --get-all user.email)
-            fi
-        done < <(git config --null --file "$home/.gitconfig.local" --get-regexp '^includeif\..*\.path$')
-    fi
     while IFS= read -r email; do
         [[ -n "$email" ]] || continue
         entry="$email $public_key"
-        if ! grep -Fqx -- "$entry" "$scratch"; then
-            if [[ -s "$scratch" && -n "$(tail -c 1 "$scratch")" ]]; then
-                printf '\n' >>"$scratch"
-            fi
-            printf '%s\n' "$entry" >>"$scratch"
+        if grep -Fqx -- "$entry" "$scratch"; then
+            continue
         fi
+        if [[ -s "$scratch" && -n "$(tail -c 1 "$scratch")" ]]; then
+            printf '\n' >>"$scratch"
+        fi
+        printf '%s\n' "$entry" >>"$scratch"
     done <<< "$emails"
     if [[ ! -f "$signers" ]] || ! cmp -s "$scratch" "$signers"; then
         mv "$scratch" "$signers"
@@ -165,7 +205,34 @@ merge_signers() {
     fi
 }
 
-merge_signers
+apply_ssh() {
+    local file
+    [[ ! -L "$ssh_dir" ]] || fail "unexpected link: $ssh_dir"
+    mkdir -p "$ssh_dir"
+    for file in ${copies[@]+"${copies[@]}"}; do
+        can_copy_ssh "$file" || fail "SSH configuration changed: $file"
+        cp -n "$root/.ssh/$file" "$ssh_dir/$file"
+    done
+    if [[ -n "$public_key" ]]; then
+        managed_key_matches || fail 'public key changed during setup'
+        merge_signers
+    fi
+}
+
+parse_arguments "$@"
+preflight
+if [[ "$plan" == yes ]]; then
+    if [[ "$platform" == Darwin ]]; then
+        "$root/mac/setupenv" --plan
+    fi
+    exit 0
+fi
+
+confirm_install
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+apply_links
+apply_ssh
 if [[ "$platform" == Darwin ]]; then
     "$root/mac/setupenv"
 fi

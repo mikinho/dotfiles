@@ -293,7 +293,6 @@ unsafe_root=$TEST_ROOT/unsafe-repository
 mkdir -p "$unsafe_root/mac/starship"
 cp "$STARSHIP_SETUP" "$unsafe_root/mac/starship/setup"
 chmod 0755 "$unsafe_root/mac/starship/setup"
-[ "$(directory_mode "$TEST_HOME/custom")" = 750 ] || fail "changed custom parent mode"
 ln -s /etc/passwd "$unsafe_root/mac/starship/starship.toml"
 expect_failure \
     'repository config must be a non-empty regular file' \

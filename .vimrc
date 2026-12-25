@@ -38,25 +38,24 @@ set ttyfast
 " Files
 set nobackup
 set writebackup
-" Keep recovery data out of projects. Never use a shared or linked directory.
-for s:kind in ['swap', 'undo']
-    let s:dir = expand('~/.vim/' . s:kind)
-    if !isdirectory(s:dir)
-        silent! call mkdir(s:dir, 'p', 0700)
-    endif
-    if getftype(s:dir) ==# 'dir' && getfperm(s:dir) ==# 'rwx------'
-        if s:kind ==# 'swap'
-            let &directory = s:dir . '//'
-            set swapfile
-        elseif has('persistent_undo')
-            let &undodir = s:dir . '//'
-            set undofile
-        endif
-    elseif s:kind ==# 'swap'
-        set noswapfile
-    endif
-endfor
 set autoread
+
+" Only store recovery data in real, private directories outside projects.
+function! s:PrivateDirectory(path) abort
+    if !isdirectory(a:path)
+        silent! call mkdir(a:path, 'p', 0700)
+    endif
+    return getftype(a:path) ==# 'dir' && getfperm(a:path) ==# 'rwx------'
+endfunction
+
+if s:PrivateDirectory(expand('~/.vim/swap'))
+    set directory=~/.vim/swap// swapfile
+else
+    set noswapfile
+endif
+if has('persistent_undo') && s:PrivateDirectory(expand('~/.vim/undo'))
+    set undodir=~/.vim/undo// undofile
+endif
 
 " Colors
 syntax enable
@@ -71,23 +70,15 @@ set listchars=tab:»·,trail:·,nbsp:·
 
 filetype plugin indent on
 
-" Limit automatic edits to code. Preserve the cursor and last search.
-function! s:TrimCode() abort
-    if &binary || !&modifiable || &buftype !=# ''
-        return
+function! s:RestoreCursor() abort
+    let last = line("'\"")
+    if &buftype ==# '' && last > 0 && last <= line('$')
+        normal! g`"
     endif
-    let view = winsaveview()
-    try
-        silent! keepjumps keeppatterns %s/\s\+$//e
-    finally
-        call winrestview(view)
-    endtry
 endfunction
 
 augroup dotfiles
     autocmd!
     autocmd FileType make setlocal noexpandtab
-    autocmd BufWritePre *.js,*.mjs,*.cjs,*.ts,*.css,*.scss,*.py,*.c,*.h,*.cpp,*.sh call <SID>TrimCode()
-    autocmd BufReadPost * if &buftype ==# '' && line("'\"") > 0 && line("'\"") <= line('$') |
-                \ execute "normal! g`\"" | endif
+    autocmd BufReadPost * call <SID>RestoreCursor()
 augroup END

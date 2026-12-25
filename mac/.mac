@@ -10,31 +10,31 @@ alias flushdns="sudo dscacheutil -flushcache; sudo killall -HUP mDNSResponder"
 # Run package updates by default. Opt into OS updates separately.
 unalias updateall 2>/dev/null || :
 updateall() {
-    local failed=0 step
-    if [ "$#" -gt 1 ]; then return 64; fi
-    case "${1:-packages}" in
-        packages)
-            for step in update upgrade cleanup; do
-                if ! brew "$step"; then
-                    printf 'Homebrew %s failed.\n' "$step" >&2
-                    failed=1
-                    break
-                fi
-            done
-            npm update -g || {
-                printf 'npm update failed.\n' >&2
-                failed=1
-            }
-            return "$failed" ;;
-        macos)
-            sudo softwareupdate -i -a || {
-                printf 'macOS update failed.\n' >&2
-                return 1
-            } ;;
-        *)
-            printf 'Usage: updateall [packages|macos]\n' >&2
-            return 64 ;;
-    esac
+    local failed=0 step mode="${1:-packages}"
+    if [[ $# -gt 1 || ( $mode != packages && $mode != macos ) ]]; then
+        printf 'Usage: updateall [packages|macos]\n' >&2
+        return 64
+    fi
+    if [ "$mode" = macos ]; then
+        if ! sudo softwareupdate -i -a; then
+            printf 'macOS update failed.\n' >&2
+            return 1
+        fi
+        return 0
+    fi
+
+    for step in update upgrade cleanup; do
+        if ! brew "$step"; then
+            printf 'Homebrew %s failed.\n' "$step" >&2
+            failed=1
+            break
+        fi
+    done
+    if ! npm update -g; then
+        printf 'npm update failed.\n' >&2
+        failed=1
+    fi
+    return "$failed"
 }
 
 # Use the CLI bundled with the Tailscale app when it is installed

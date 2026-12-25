@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Exercise installation and failure paths against disposable inputs.
 set -eu
-repo=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+repo=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd -P)
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/dotfiles-bootstrap.XXXXXXXX")
 trap 'rm -rf -- "${tmp:?}"' EXIT
 export HOME="$tmp/home" GIT_CONFIG_NOSYSTEM=1
@@ -18,7 +18,36 @@ reject "$repo/setupenv"
 reject "$repo/setupenv" --bogus
 "$repo/setupenv" --plan </dev/null >/dev/null
 [[ -z "$(ls -A "$HOME")" ]]
-mkdir "$HOME/.vimrc" "$HOME/.ssh"
+
+# Neither mode should install anything when a later signer step would fail.
+reject_before_install() {
+    local mode
+    for mode in --plan -f; do
+        reject "$repo/setupenv" "$mode"
+        [[ ! -e "$HOME/.bash_aliases" && ! -e "$HOME/.gitconfig" ]]
+        [[ ! -e "$HOME/.ssh/rc" && ! -e "$HOME/.ssh/id_ed25519.pub" ]]
+    done
+}
+printf '[user\n' >"$HOME/.gitconfig.local"
+reject_before_install
+printf '[includeIf "gitdir:~/Client One/"]\n    path = client settings\n' >"$HOME/.gitconfig.local"
+printf '[user\n' >"$HOME/client settings"
+reject_before_install
+rm "$HOME/client settings" "$HOME/.gitconfig.local"
+mkdir -p "$HOME/.ssh/allowed_signers"
+reject_before_install
+rmdir "$HOME/.ssh/allowed_signers"
+ln -s "$tmp/missing" "$HOME/.ssh/allowed_signers"
+reject_before_install
+unlink "$HOME/.ssh/allowed_signers"
+if [[ $EUID -ne 0 ]]; then
+    touch "$HOME/.ssh/allowed_signers"
+    chmod 400 "$HOME/.ssh/allowed_signers"
+    reject_before_install
+    rm -f "$HOME/.ssh/allowed_signers"
+fi
+
+mkdir "$HOME/.vimrc"
 touch "$HOME/.vimrc/sentinel"
 reject "$repo/setupenv" --replace-existing -f
 [[ -f "$HOME/.vimrc/sentinel" && ! -e "$HOME/.profile" ]]
@@ -35,8 +64,15 @@ grep -qx original "$HOME"/.dotfiles-backup.*/.vimrc
 grep -qx local "$HOME/.ssh/rc"
 grep -qx custom "$HOME/.ssh/id_ed25519.pub"
 [[ ! -e "$HOME/.ssh/allowed_signers" ]]
-# Simulate a platform failure without changing the working tree.
-cp "$repo"/{setupenv,.bash_aliases,.bash_profile,.bashrc,.editorconfig,.gitconfig,.profile,.prompt,.vimrc,.zshrc,.zshenv,.zprofile} "$tmp/source/"
+
+# Reuse the managed links from the isolated install as the fixture inventory.
+cp "$repo/setupenv" "$tmp/source/"
+for link in "$HOME"/.*; do
+    [[ -L "$link" ]] || continue
+    source_file=$(readlink "$link")
+    [[ "$source_file" == "$repo"/.* ]] || continue
+    cp "$source_file" "$tmp/source/"
+done
 cp "$repo"/.ssh/{rc,id_ed25519.pub} "$tmp/source/.ssh/"
 cp "$repo/mac/.mac" "$tmp/source/mac/"
 touch "$tmp/source/.ssh/ignored"

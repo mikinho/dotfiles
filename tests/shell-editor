@@ -30,6 +30,8 @@ for shell in bash zsh; do
         npm() { echo "npm $*" >>actions; }
         sudo() { echo "sudo $*" >>actions; }
         . "$REPO/mac/.mac"
+        if updateall macos extra 2>err; then exit 1; fi
+        if updateall unexpected 2>err; then exit 1; fi
         if updateall 2>err; then exit 1; fi
         grep -q Homebrew err
         updateall macos
@@ -44,12 +46,17 @@ bash --noprofile --norc -c '
 '
 printf 'one  \ntwo\nthree\n' >expected
 cp expected sample.md
-cp expected sample.js
+printf 'message = """one  \ntwo"""\n' >expected.py
+cp expected.py sample.py
 vim -Nu "$repo/.vimrc" -i "$HOME/info" -es sample.md -c 'normal! 2G' -c wq
 cmp expected sample.md
 vim -Nu "$repo/.vimrc" -i "$HOME/info" -es -c 'edit sample.md' -c 'if line(".") != 2 | cquit | endif' -c q
-vim -Nu "$repo/.vimrc" -i NONE -es sample.js \
-    -c 'if !&swapfile || !&undofile | cquit | endif' -c wq
-printf 'one\ntwo\nthree\n' | cmp - sample.js
-test -n "$(find "$HOME/.vim/undo" -type f -print)"
+vim -Nu "$repo/.vimrc" -i NONE -es sample.py \
+    -c 'if !&swapfile || !&undofile | cquit | endif' \
+    -c 'call append("$", "# edit")' -c wq
+printf '# edit\n' >>expected.py
+cmp expected.py sample.py
+# Confirm a fresh process can read the saved edit history.
+vim -Nu "$repo/.vimrc" -i NONE -es sample.py \
+    -c 'if empty(undotree().entries) | cquit | endif' -c q
 printf 'Validated shell defaults, update selection and Vim recovery settings.\n'

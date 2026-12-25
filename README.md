@@ -23,7 +23,10 @@ inspect the error and backup before rerunning. Completed links are reusable.
 
 Setup only copies missing SSH hooks and public keys. It leaves custom files
 alone and never pairs an existing private key with a new public key.
-Automatic signer additions require a public key matching the tracked one.
+Preview and installation both check the proposed Git configuration and
+local identity profiles before creating links. When the public key matches
+the tracked key, setup also checks the allowed signers destination before
+adding identities.
 Manage other signing identities and their allowed signers locally.
 
 On macOS, Ghostty and Starship workstation setup are explicit, review-first
@@ -123,7 +126,8 @@ global npm packages. Use `updateall macos` separately for system updates.
 Vim stores swap and persistent undo data under private `~/.vim/swap` and
 `~/.vim/undo` directories. These can contain earlier file contents.
 Use `vim -u NONE -n -i NONE` for a session without those recovery writes.
-Saving code trims trailing spaces for selected extensions. Markdown is preserved.
+Vim highlights trailing spaces and leaves them intact on save. Use your
+project formatter or EditorConfig rules to handle whitespace.
 
 ## Customization
 

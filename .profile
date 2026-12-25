@@ -65,23 +65,24 @@ __init_ssh_agent()
     __agent_ready "${SSH_AUTH_SOCK:-}" && return 0
 
     # Never adopt a forwarded socket from a different login.
-    set -- "$(/bin/launchctl getenv SSH_AUTH_SOCK || :)"
-    if ! __agent_ready "$1"; then
-        set -- "$HOME/.ssh/local-agent.sock"
+    __agent_socket=$(/bin/launchctl getenv SSH_AUTH_SOCK) || __agent_socket=
+    if ! __agent_ready "$__agent_socket"; then
+        __agent_socket="$HOME/.ssh/local-agent.sock"
         # macOS Bash and zsh support the ownership test required here.
         # shellcheck disable=SC3067
         [ -d "$HOME/.ssh" ] && [ -O "$HOME/.ssh" ] && [ ! -L "$HOME/.ssh" ] || return 1
-        [ ! -L "$1" ] && [ ! -L "$1.lock" ] || return 1
-        if ! __agent_ready "$1"; then
-            (umask 077; __start_local_agent "$1" 9>>"$1.lock") || return 1
-            __agent_ready "$1" || return 1
+        [ ! -L "$__agent_socket" ] && [ ! -L "$__agent_socket.lock" ] || return 1
+        if ! __agent_ready "$__agent_socket"; then
+            (umask 077; __start_local_agent "$__agent_socket" 9>>"$__agent_socket.lock") || return 1
+            __agent_ready "$__agent_socket" || return 1
         fi
     fi
     unset SSH_AGENT_PID
-    export SSH_AUTH_SOCK="$1"
+    export SSH_AUTH_SOCK="$__agent_socket"
 }
 
 __init_ssh_agent </dev/null >/dev/null 2>&1 || :
+unset __agent_socket
 unset -f __init_ssh_agent __start_local_agent __agent_ready
 unset -f __add_to_path
 
