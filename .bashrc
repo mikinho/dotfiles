@@ -4,6 +4,8 @@ function __source
 {
     while (( "$#" )); do
         if [ -f "$1" ]; then
+            # The caller selects host-specific files at runtime.
+            # shellcheck source=/dev/null
             source "$1"
         fi
         shift

@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# All push and pull fixtures are local to this temporary directory.
+set -eu
+repo=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/dotfiles-git.XXXXXXXX")
+trap 'rm -rf -- "${tmp:?}"' EXIT
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS
+export HOME="$tmp" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL="$repo/.gitconfig"
+export GIT_ALLOW_PROTOCOL=file LC_ALL=C
+cd "$tmp"
+git init -q --bare remote
+git init -q work
+cd work
+test "$(git config commit.gpgsign)" = true
+test "$(git config commit.signoff)" = true
+git aliases | grep -q '^alias.sign rebase --exec '
+git config user.email fixture@example.invalid
+git config commit.gpgsign false
+git remote add origin "$tmp/remote"
+git commit -qm base --allow-empty
+base=$(git rev-parse HEAD)
+git push -qu origin main
+git branch feature main
+if git config branch.feature.remote; then exit 1; fi
+git branch -q tracking origin/main
+test "$(git config branch.tracking.remote)" = origin
+if git config branch.tracking.rebase; then exit 1; fi
+
+printf 'Subject\ncontinued\n\nBody\n' | git commit -q --allow-empty -F -
+before=$(git log -1 --format=%B)
+touch sample
+git add sample
+git amend -q
+test "$(git log -1 --format=%B)" = "$before"
+if git push >"$tmp/push" 2>&1; then exit 1; fi
+grep -q 'push.default.*nothing' "$tmp/push"
+git push --dry-run origin main >"$tmp/dry-run" 2>&1
+test "$(git --git-dir="$tmp/remote" rev-parse main)" = "$base"
+git uncommit
+test "$(git rev-parse HEAD)" = "$base"
+test "$(git diff --cached --name-only)" = sample
+git commit -qm local
+local_commit=$(git rev-parse HEAD)
+# Advance the remote on an independent line and confirm pull preserves HEAD.
+upstream=$(git commit-tree "$base^{tree}" -p "$base" -m upstream)
+git push -q origin "$upstream:refs/heads/main"
+git update-ref refs/remotes/origin/obsolete "$base"
+if git pull >"$tmp/pull" 2>&1; then exit 1; fi
+grep -q 'fast-forward' "$tmp/pull"
+test "$(git rev-parse HEAD)" = "$local_commit"
+test "$(git rev-parse origin/main)" = "$upstream"
+if git show-ref --verify --quiet refs/remotes/origin/obsolete; then exit 1; fi
+printf 'Validated explicit pushes, tracking, aliases, pruning and divergent pulls.\n'

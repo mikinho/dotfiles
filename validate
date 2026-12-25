@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Run offline checks from any directory. A failing check exits nonzero.
+set -eu
+cd -- "$(dirname -- "$0")"
+for tool in bash zsh sh git shellcheck vim node npm python3; do
+    command -v "$tool" >/dev/null || { printf 'Missing tool: %s\n' "$tool" >&2; exit 1; }
+done
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/dotfiles-validation.XXXXXXXX")
+trap 'rm -rf -- "${tmp:?}"' EXIT
+export HOME="$tmp" XDG_CONFIG_HOME="$tmp/.config" XDG_CACHE_HOME="$tmp/.cache"
+export STARSHIP_CACHE="$tmp/starship" GIT_CONFIG_NOSYSTEM=1 GIT_ALLOW_PROTOCOL=file
+unset GIT_CONFIG_GLOBAL GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+unset STARSHIP_CONFIG SSH_CONNECTION SSH_AUTH_SOCK SSH_AGENT_PID BASH_ENV ENV ZDOTDIR
+shellcheck validate setupenv mac/setupenv mac/*/install mac/*/setup tests/* .ssh/rc
+shellcheck -s sh .profile
+shellcheck -s bash .bash_aliases .bash_profile .bashrc .prompt mac/.mac
+for file in .zshenv .zprofile .zshrc .profile .bash_aliases mac/.mac; do
+    zsh -fn "$file"
+done
+python3 - <<'PY'
+import tomllib
+from pathlib import Path
+
+for path in ("mac/starship/starship.toml", "py/pyproject.toml"):
+    tomllib.loads(Path(path).read_text(encoding="utf-8"))
+PY
+for app in ghostty starship; do
+    "mac/$app/install" --check
+done
+for suite in tests/*; do
+    printf 'Running %s\n' "$suite"
+    "$suite"
+done
+printf 'All dotfiles checks passed.\n'

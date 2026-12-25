@@ -101,18 +101,17 @@ Python projects use Python 3.12 or later with Ruff and pytest.
 
 ## Validation
 
-Run the focused workstation and shell-startup tests after changing these components:
+Run `./validate` from the checkout. It requires Bash, sh, zsh, Git, ShellCheck,
+Vim with persistent undo, Node with npm and Python 3.11+ for TOML parsing.
+It checks shell and template files, runs both workstation source checks
+and executes every suite in `tests/` using temporary homes. On macOS the
+startup test starts and stops a disposable SSH agent with no keys loaded.
+The Git workflow test uses only a temporary local remote. The package test
+uses offline dry-run mode. No software is installed by the validator.
 
-```bash
-shellcheck mac/ghostty/install mac/ghostty/setup \
-    mac/starship/install mac/starship/setup \
-    tests/ghostty-workstation tests/starship-workstation \
-    tests/dotfiles-startup tests/git-identity mac/setupenv setupenv
-tests/ghostty-workstation
-tests/starship-workstation
-tests/dotfiles-startup
-tests/git-identity
-```
+Run individual suites directly for focused checks. Template dependency
+checks with ESLint, HTMLHint and Stylelint require a scaffolded project
+with the dependencies above and are separate from offline validation.
 
 ## Shell and editor behavior
 
@@ -143,9 +142,9 @@ Some highlights from `.gitconfig`:
 |-------|---------|
 | `git lg` | Pretty graph log with author and signature status |
 | `git staged` / `git unstage` | Inspect staged changes or unstage selected paths |
-| `git undo` | Soft reset last commit |
+| `git undo` / `git uncommit` | Soft reset last commit |
 | `git amend` | Amend with previous commit message |
-| `git alias` | List all git aliases |
+| `git alias` / `git aliases` | List all git aliases |
 
 ## Git Identity
 
